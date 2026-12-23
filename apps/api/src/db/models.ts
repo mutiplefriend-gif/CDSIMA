@@ -1337,6 +1337,15 @@ export interface StudyTaskDoc {
   topic: string;
   scheduledDate: string; // YYYY-MM-DD
   deadline: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  estimatedDurationMinutes: number | null;
+  timezone: string | null;
+  startAt: Date | null;
+  endAt: Date | null;
+  routineId: string | null;
+  occurrenceKey: string | null;
+  isException: boolean;
   priority: string;
   status: string;
   notes: string;
@@ -1353,6 +1362,15 @@ const studyTaskSchema = new Schema<StudyTaskDoc>(
     topic: { type: String, default: '' },
     scheduledDate: { type: String, required: true },
     deadline: { type: String, default: null },
+    startTime: { type: String, default: null },
+    endTime: { type: String, default: null },
+    estimatedDurationMinutes: { type: Number, default: null, min: 5, max: 1440 },
+    timezone: { type: String, default: null, maxlength: 80 },
+    startAt: { type: Date, default: null },
+    endAt: { type: Date, default: null },
+    routineId: { type: String, default: null },
+    occurrenceKey: { type: String, default: null },
+    isException: { type: Boolean, default: false },
     priority: { type: String, required: true },
     status: { type: String, default: 'pending', required: true },
     notes: { type: String, default: '' },
@@ -1360,7 +1378,90 @@ const studyTaskSchema = new Schema<StudyTaskDoc>(
   { collection: 'study_tasks', timestamps: true, versionKey: false },
 );
 studyTaskSchema.index({ userId: 1, scheduledDate: 1, status: 1 });
+studyTaskSchema.index({ userId: 1, routineId: 1, occurrenceKey: 1 }, { unique: true, partialFilterExpression: { routineId: { $type: "string" }, occurrenceKey: { $type: "string" } } });
 
+export interface PlannerRoutineDoc {
+  _id: string;
+  userId: string;
+  title: string;
+  mode: string;
+  subject: string;
+  topic: string;
+  notes: string;
+  priority: string;
+  startTime: string | null;
+  endTime: string | null;
+  estimatedDurationMinutes: number | null;
+  timezone: string;
+  repeatType: string;
+  repeatInterval: number;
+  daysOfWeek: number[];
+  startDate: string;
+  endDate: string | null;
+  isActive: boolean;
+  status: 'active' | 'paused' | 'archived';
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const plannerRoutineSchema = new Schema<PlannerRoutineDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true },
+    title: { type: String, required: true },
+    mode: { type: String, required: true },
+    subject: { type: String, required: true },
+    topic: { type: String, default: '' },
+    notes: { type: String, default: '' },
+    priority: { type: String, default: 'medium', required: true },
+    startTime: { type: String, default: null },
+    endTime: { type: String, default: null },
+    estimatedDurationMinutes: { type: Number, default: null, min: 5, max: 1440 },
+    timezone: { type: String, required: true },
+    repeatType: { type: String, default: 'weekly', required: true },
+    repeatInterval: { type: Number, default: 1, min: 1, max: 52 },
+    daysOfWeek: { type: [Number], default: [] },
+    startDate: { type: String, required: true },
+    endDate: { type: String, default: null },
+    isActive: { type: Boolean, default: true },
+    status: { type: String, enum: ['active', 'paused', 'archived'], default: 'active', required: true },
+  },
+  { collection: 'planner_routines', timestamps: true, versionKey: false },
+);
+
+plannerRoutineSchema.index({ userId: 1, isActive: 1, startDate: 1 });
+plannerRoutineSchema.index({ userId: 1, status: 1, startDate: 1 });
+
+export interface PlannerRoutineExceptionDoc {
+  _id: string;
+  userId: string;
+  routineId: string;
+  occurrenceKey: string;
+  occurrenceDate: string; // YYYY-MM-DD
+  exceptionType: 'cancelled' | 'overridden';
+  taskId: string | null;
+  reason: string;
+  overrideData: Record<string, unknown> | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const plannerRoutineExceptionSchema = new Schema<PlannerRoutineExceptionDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true },
+    routineId: { type: String, required: true },
+    occurrenceKey: { type: String, required: true },
+    occurrenceDate: { type: String, required: true },
+    exceptionType: { type: String, enum: ['cancelled', 'overridden'], required: true },
+    taskId: { type: String, default: null },
+    reason: { type: String, default: '', maxlength: 240 },
+    overrideData: { type: Schema.Types.Mixed, default: null },
+  },
+  { collection: 'planner_routine_exceptions', timestamps: true, versionKey: false },
+);
+plannerRoutineExceptionSchema.index({ userId: 1, routineId: 1, occurrenceKey: 1 }, { unique: true });
+plannerRoutineExceptionSchema.index({ userId: 1, routineId: 1, occurrenceDate: 1 });
 export interface RevisionItemDoc {
   _id: string;
   userId: string;
@@ -1588,6 +1689,11 @@ export const FitnessExerciseModel = getOrCreateModel<FitnessExerciseDoc>('Fitnes
 export const RunLogModel = getOrCreateModel<RunLogDoc>('RunLog', runLogSchema);
 export const WorkoutPlanModel = getOrCreateModel<WorkoutPlanDoc>('WorkoutPlan', workoutPlanSchema);
 export const StudyTaskModel = getOrCreateModel<StudyTaskDoc>('StudyTask', studyTaskSchema);
+export const PlannerRoutineModel = getOrCreateModel<PlannerRoutineDoc>('PlannerRoutine', plannerRoutineSchema);
+export const PlannerRoutineExceptionModel = getOrCreateModel<PlannerRoutineExceptionDoc>(
+  'PlannerRoutineException',
+  plannerRoutineExceptionSchema,
+);
 export const RevisionItemModel = getOrCreateModel<RevisionItemDoc>('RevisionItem', revisionItemSchema);
 export const NotificationModel = getOrCreateModel<NotificationDoc>('Notification', notificationSchema);
 export const PlatformResourceModel = getOrCreateModel<PlatformResourceDoc>('PlatformResource', platformResourceSchema);
@@ -1640,6 +1746,8 @@ export const ALL_MODELS = [
   RunLogModel,
   WorkoutPlanModel,
   StudyTaskModel,
+  PlannerRoutineModel,
+  PlannerRoutineExceptionModel,
   RevisionItemModel,
   NotificationModel,
   PlatformResourceModel,
@@ -1647,3 +1755,4 @@ export const ALL_MODELS = [
   AiConversationModel,
   AiMessageModel,
 ] as const;
+

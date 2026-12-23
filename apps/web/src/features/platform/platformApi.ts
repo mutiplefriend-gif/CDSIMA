@@ -1,7 +1,10 @@
 import type {
   AdminAuditEntryDTO,
   AnalyticsSummaryDTO,
+  ApplyPlannerRoutineInput,
+  CancelRoutineOccurrenceInput,
   CreateNotificationInput,
+  CreatePlannerRoutineInput,
   CreateResourceInput,
   CreateRevisionItemInput,
   CreateRunLogInput,
@@ -10,13 +13,19 @@ import type {
   FitnessExerciseDTO,
   FitnessOverviewDTO,
   NotificationDTO,
+  PlannerRoutineDTO,
+  PlannerRoutineExceptionDTO,
   QaStatusDTO,
+  RescheduleStudyTaskInput,
   ResourceItemDTO,
   RevisionItemDTO,
   RunLogDTO,
   StudyTaskDTO,
+  StudyTaskFilterParams,
+  UpdatePlannerRoutineInput,
   UpdateResourceStatusInput,
   UpdateRevisionItemInput,
+  UpdateRoutineOccurrenceInput,
   UpdateStudyTaskInput,
   UpdateWorkoutPlanInput,
   WorkoutPlanDTO,
@@ -107,10 +116,77 @@ export const createWorkoutPlan = (input: CreateWorkoutPlanInput) => req<{ workou
 export const updateWorkoutPlan = (id: string, input: UpdateWorkoutPlanInput) => req<{ workout: WorkoutPlanDTO }>(`/api/platform/fitness/workouts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }).then((d) => d.workout);
 
 // Planner
-export const fetchStudyTasks = () => req<{ items: StudyTaskDTO[] }>('/api/platform/planner/tasks').then((d) => d.items);
+export const fetchStudyTasks = (filters?: StudyTaskFilterParams) => {
+  const qs = new URLSearchParams();
+  if (filters?.subject) qs.set('subject', filters.subject);
+  if (filters?.status) qs.set('status', filters.status);
+  if (filters?.priority) qs.set('priority', filters.priority);
+  if (filters?.date) qs.set('date', filters.date);
+  if (filters?.fromDate) qs.set('fromDate', filters.fromDate);
+  if (filters?.toDate) qs.set('toDate', filters.toDate);
+  if (filters?.search) qs.set('search', filters.search);
+  if (filters?.sortBy) qs.set('sortBy', filters.sortBy);
+  if (filters?.sortOrder) qs.set('sortOrder', filters.sortOrder);
+  const query = qs.toString();
+  return req<{ items: StudyTaskDTO[] }>(`/api/platform/planner/tasks${query ? `?${query}` : ''}`).then((d) => d.items);
+};
 export const createStudyTask = (input: CreateStudyTaskInput) => req<{ task: StudyTaskDTO }>('/api/platform/planner/tasks', { method: 'POST', body: JSON.stringify(input) }).then((d) => d.task);
 export const updateStudyTask = (id: string, input: UpdateStudyTaskInput) => req<{ task: StudyTaskDTO }>(`/api/platform/planner/tasks/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }).then((d) => d.task);
 export const deleteStudyTask = (id: string) => req<{ deleted: boolean }>(`/api/platform/planner/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const rescheduleStudyTask = (id: string, input: RescheduleStudyTaskInput) =>
+  req<{ task: StudyTaskDTO }>(`/api/platform/planner/tasks/${encodeURIComponent(id)}/reschedule`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  }).then((d) => d.task);
+export const updateRoutineOccurrence = (taskId: string, input: UpdateRoutineOccurrenceInput) =>
+  req<{
+    status: 'updated';
+    scope: UpdateRoutineOccurrenceInput['scope'];
+    task?: StudyTaskDTO;
+    routine?: PlannerRoutineDTO;
+    newRoutine?: PlannerRoutineDTO;
+    exception?: PlannerRoutineExceptionDTO;
+    updatedFutureTasks?: number;
+  }>(`/api/platform/planner/tasks/${encodeURIComponent(taskId)}/occurrence`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+
+export const fetchPlannerRoutines = () => req<{ items: PlannerRoutineDTO[] }>('/api/platform/planner/routines').then((d) => d.items);
+export const createPlannerRoutine = (input: CreatePlannerRoutineInput) =>
+  req<{ routine: PlannerRoutineDTO }>('/api/platform/planner/routines', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  }).then((d) => d.routine);
+export const updatePlannerRoutine = (id: string, input: UpdatePlannerRoutineInput) =>
+  req<{ routine: PlannerRoutineDTO }>(`/api/platform/planner/routines/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  }).then((d) => d.routine);
+export const pausePlannerRoutine = (id: string) =>
+  req<{ routine: PlannerRoutineDTO }>(`/api/platform/planner/routines/${encodeURIComponent(id)}/pause`, {
+    method: 'POST',
+  }).then((d) => d.routine);
+export const resumePlannerRoutine = (id: string) =>
+  req<{ routine: PlannerRoutineDTO }>(`/api/platform/planner/routines/${encodeURIComponent(id)}/resume`, {
+    method: 'POST',
+  }).then((d) => d.routine);
+export const archivePlannerRoutine = (id: string) =>
+  req<{ archived: boolean }>(`/api/platform/planner/routines/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+export const applyPlannerRoutine = (id: string, input: ApplyPlannerRoutineInput) =>
+  req<{ created: number; skipped: number }>(`/api/platform/planner/routines/${encodeURIComponent(id)}/apply`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+export const fetchRoutineExceptions = (id: string) =>
+  req<{ items: PlannerRoutineExceptionDTO[] }>(`/api/platform/planner/routines/${encodeURIComponent(id)}/exceptions`).then((d) => d.items);
+export const cancelRoutineOccurrence = (id: string, input: CancelRoutineOccurrenceInput) =>
+  req<{ status: string; exception: PlannerRoutineExceptionDTO; deletedTask?: boolean }>(
+    `/api/platform/planner/routines/${encodeURIComponent(id)}/exceptions/cancel`,
+    { method: 'POST', body: JSON.stringify(input) },
+  );
 
 // Revision
 export const fetchRevisionItems = () => req<{ items: RevisionItemDTO[] }>('/api/platform/revision/items').then((d) => d.items);

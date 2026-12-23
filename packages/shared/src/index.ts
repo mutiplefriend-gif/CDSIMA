@@ -14,3 +14,30 @@ export * from './ssb/psychologySchemas.js';
 export * from './ssb/gtoSchemas.js';
 export * from './ssb/interviewSchemas.js';
 export * from './platform/platformSchemas.js';
+export {
+  ISO_DATE_PATTERN,
+  ISO_TIME_PATTERN,
+  WEEKDAY_LABELS,
+  WEEKDAY_ORDER_MON_START,
+  addDaysIso,
+  computeOccurrenceKey,
+  computePlannerProgress,
+  differenceInDaysIso,
+  getDateInTimezone,
+  getDefaultTimezone,
+  getMondayOfWeek,
+  getMonthCalendarGrid,
+  getOccurrenceDates,
+  getTimezoneOffsetMinutes,
+  getTodayInTimezone,
+  getWeekDates,
+  getWeekdayIso,
+  isValidIanaTimezone,
+  localDateTimeToUtcIso,
+  routineOccursOnDate,
+  type MonthCalendarCell,
+  type PlannerProgressSummary,
+  type ProgressTaskLike,
+  type RecurrenceRuleLike,
+  type ZonedDateTimeResolution,
+} from './platform/plannerRecurrence.js';

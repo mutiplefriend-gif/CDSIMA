@@ -10,14 +10,15 @@ const PADDING_CLASSES = {
   none: '',
   sm: 'p-4',
   md: 'p-5',
-  lg: 'p-6 sm:p-8',
+  lg: 'p-6 sm:p-7',
 };
 
 export function Card({ children, className = '', padding = 'md' }: CardProps) {
   return (
     <div
       className={[
-        'rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-card)]',
+        'rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]',
+        'shadow-[var(--shadow-card)] transition-shadow duration-200',
         PADDING_CLASSES[padding],
         className,
       ].join(' ')}
@@ -35,10 +36,16 @@ export interface CardHeaderProps {
 
 export function CardHeader({ title, subtitle, action }: CardHeaderProps) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 mb-4 pb-3 border-b border-[var(--border-subtle)]">
-      <div>
-        <h3 className="text-base font-semibold tracking-tight text-[var(--text-heading)]">{title}</h3>
-        {subtitle ? <p className="mt-0.5 text-sm text-[var(--text-secondary)]">{subtitle}</p> : null}
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-3.5">
+      <div className="min-w-0">
+        <h3 className="text-base font-semibold tracking-tight text-[var(--text-heading)] sm:text-[17px]">
+          {title}
+        </h3>
+        {subtitle ? (
+          <p className="mt-0.5 text-sm leading-relaxed text-[var(--text-secondary)]">
+            {subtitle}
+          </p>
+        ) : null}
       </div>
       {action ? <div className="shrink-0">{action}</div> : null}
     </div>

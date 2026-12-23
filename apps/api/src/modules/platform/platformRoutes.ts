@@ -1,15 +1,27 @@
 import {
+  PLANNER_SUBJECTS,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+  applyPlannerRoutineSchema,
+  cancelRoutineOccurrenceSchema,
   createNotificationSchema,
+  createPlannerRoutineSchema,
   createResourceSchema,
   createRevisionItemSchema,
   createRunLogSchema,
   createStudyTaskSchema,
   createWorkoutPlanSchema,
+  differenceInDaysIso,
+  isValidIsoDate,
+  rescheduleStudyTaskSchema,
+  updatePlannerRoutineSchema,
   updateResourceStatusSchema,
   updateRevisionItemSchema,
+  updateRoutineOccurrenceSchema,
   updateStudyTaskSchema,
   updateWorkoutPlanSchema,
   type QaStatusDTO,
+  type StudyTaskFilterParams,
 } from '@cdsima/shared';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -174,7 +186,42 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
   // --- Authenticated Study Planner Endpoints ---
   router.get('/planner/tasks', requireAuth, async (req: AuthenticatedRequest, res, next) => {
     try {
-      const items = await deps.platformRepo.listStudyTasks(req.user!.id);
+      const filters: StudyTaskFilterParams = {};
+      if (typeof req.query.subject === 'string' && (PLANNER_SUBJECTS as readonly string[]).includes(req.query.subject)) {
+        filters.subject = req.query.subject as StudyTaskFilterParams['subject'];
+      }
+      if (typeof req.query.status === 'string' && (TASK_STATUSES as readonly string[]).includes(req.query.status)) {
+        filters.status = req.query.status as StudyTaskFilterParams['status'];
+      }
+      if (typeof req.query.priority === 'string' && (TASK_PRIORITIES as readonly string[]).includes(req.query.priority)) {
+        filters.priority = req.query.priority as StudyTaskFilterParams['priority'];
+      }
+      if (typeof req.query.date === 'string' && isValidIsoDate(req.query.date)) {
+        filters.date = req.query.date;
+      }
+      if (typeof req.query.fromDate === 'string' && isValidIsoDate(req.query.fromDate)) {
+        filters.fromDate = req.query.fromDate;
+      }
+      if (typeof req.query.toDate === 'string' && isValidIsoDate(req.query.toDate)) {
+        filters.toDate = req.query.toDate;
+      }
+      if (typeof req.query.search === 'string' && req.query.search.trim()) {
+        filters.search = req.query.search.trim().slice(0, 80);
+      }
+      if (
+        typeof req.query.sortBy === 'string' &&
+        ['scheduledDate', 'priority', 'title', 'status', 'createdAt'].includes(req.query.sortBy)
+      ) {
+        filters.sortBy = req.query.sortBy as StudyTaskFilterParams['sortBy'];
+      }
+      if (req.query.sortOrder === 'asc' || req.query.sortOrder === 'desc') {
+        filters.sortOrder = req.query.sortOrder;
+      }
+
+      const items = await deps.platformRepo.listStudyTasks(
+        req.user!.id,
+        Object.keys(filters).length > 0 ? filters : undefined,
+      );
       res.status(200).json({ items });
     } catch (err) {
       next(err);
@@ -210,6 +257,85 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
       }
       res.status(200).json({ task });
     } catch (err) {
+      if (err instanceof Error && err.message === 'End time must be after start time.') {
+        next(new AppError(400, 'VALIDATION_ERROR', err.message));
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.post('/planner/tasks/:id/reschedule', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = extractUuidParam(req.params.id, 'id');
+      const parsed = rescheduleStudyTaskSchema.safeParse(req.body);
+
+      if (!parsed.success) {
+        next(new AppError(
+          400,
+          'VALIDATION_ERROR',
+          'A valid scheduledDate and explicit confirmation are required.',
+          formatIssues(parsed.error.issues),
+        ));
+        return;
+      }
+
+      const result = await deps.platformRepo.rescheduleStudyTask(
+        req.user!.id,
+        id,
+        parsed.data.scheduledDate,
+      );
+
+      if (result.status === 'not_found') {
+        next(new AppError(404, 'TASK_NOT_FOUND', 'Study task not found.'));
+        return;
+      }
+
+      if (result.status === 'completed') {
+        next(new AppError(409, 'TASK_ALREADY_COMPLETED', 'Completed tasks cannot be rescheduled.'));
+        return;
+      }
+
+      res.status(200).json({ task: result.task });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/planner/tasks/:id/occurrence', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = extractUuidParam(req.params.id, 'id');
+      const parsed = updateRoutineOccurrenceSchema.safeParse(req.body);
+      if (!parsed.success) {
+        next(new AppError(
+          400,
+          'VALIDATION_ERROR',
+          'An explicit editing scope and valid fields are required.',
+          formatIssues(parsed.error.issues),
+        ));
+        return;
+      }
+
+      const result = await deps.platformRepo.updateRoutineOccurrence(req.user!.id, id, parsed.data);
+      if (result.status === 'not_found') {
+        next(new AppError(404, 'TASK_NOT_FOUND', 'Study task not found.'));
+        return;
+      }
+      if (result.status === 'not_routine_task') {
+        next(new AppError(400, 'NOT_ROUTINE_OCCURRENCE', 'This task is not a routine-generated occurrence.'));
+        return;
+      }
+      if (result.status === 'routine_not_found') {
+        next(new AppError(404, 'ROUTINE_NOT_FOUND', 'Source planner routine not found.'));
+        return;
+      }
+
+      res.status(200).json(result);
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('End time must be after start time')) {
+        next(new AppError(400, 'VALIDATION_ERROR', err.message));
+        return;
+      }
       next(err);
     }
   });
@@ -228,6 +354,186 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     }
   });
 
+  // --- Planner Routine Endpoints ---
+  router.get('/planner/routines', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const items = await deps.platformRepo.listPlannerRoutines(req.user!.id);
+      res.status(200).json({ items });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/planner/routines/:id', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = extractUuidParam(req.params.id, 'id');
+      const routine = await deps.platformRepo.getPlannerRoutineById(req.user!.id, id);
+      if (!routine) {
+        next(new AppError(404, 'ROUTINE_NOT_FOUND', 'Planner routine not found.'));
+        return;
+      }
+      res.status(200).json({ routine });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/planner/routines', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const parsed = createPlannerRoutineSchema.safeParse(req.body);
+      if (!parsed.success) {
+        next(new AppError(400, 'VALIDATION_ERROR', 'Invalid planner routine payload.', formatIssues(parsed.error.issues)));
+        return;
+      }
+      const routine = await deps.platformRepo.createPlannerRoutine(req.user!.id, parsed.data);
+      res.status(201).json({ routine });
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('Invalid IANA timezone')) {
+        next(new AppError(400, 'VALIDATION_ERROR', err.message));
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.patch('/planner/routines/:id', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = extractUuidParam(req.params.id, 'id');
+      const parsed = updatePlannerRoutineSchema.safeParse(req.body);
+      if (!parsed.success) {
+        next(new AppError(400, 'VALIDATION_ERROR', 'Invalid planner routine update.', formatIssues(parsed.error.issues)));
+        return;
+      }
+      const routine = await deps.platformRepo.updatePlannerRoutine(req.user!.id, id, parsed.data);
+      if (!routine) {
+        next(new AppError(404, 'ROUTINE_NOT_FOUND', 'Planner routine not found.'));
+        return;
+      }
+      res.status(200).json({ routine });
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes('Invalid IANA timezone') ||
+          err.message.includes('End time must be after start time') ||
+          err.message.includes('End date cannot be before start date') ||
+          err.message.includes('Select at least one weekday'))
+      ) {
+        next(new AppError(400, 'VALIDATION_ERROR', err.message));
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.post('/planner/routines/:id/pause', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = extractUuidParam(req.params.id, 'id');
+      const routine = await deps.platformRepo.pausePlannerRoutine(req.user!.id, id);
+      if (!routine) {
+        next(new AppError(404, 'ROUTINE_NOT_FOUND', 'Planner routine not found or already archived.'));
+        return;
+      }
+      res.status(200).json({ routine });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/planner/routines/:id/resume', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = extractUuidParam(req.params.id, 'id');
+      const routine = await deps.platformRepo.resumePlannerRoutine(req.user!.id, id);
+      if (!routine) {
+        next(new AppError(404, 'ROUTINE_NOT_FOUND', 'Paused planner routine not found.'));
+        return;
+      }
+      res.status(200).json({ routine });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/planner/routines/:id', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = extractUuidParam(req.params.id, 'id');
+      const archived = await deps.platformRepo.archivePlannerRoutine(req.user!.id, id);
+      if (!archived) {
+        next(new AppError(404, 'ROUTINE_NOT_FOUND', 'Active planner routine not found.'));
+        return;
+      }
+      res.status(200).json({ archived: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/planner/routines/:id/apply', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = extractUuidParam(req.params.id, 'id');
+      const parsed = applyPlannerRoutineSchema.safeParse(req.body);
+
+      if (!parsed.success) {
+        next(new AppError(400, 'VALIDATION_ERROR', 'Provide valid fromDate and toDate values.', formatIssues(parsed.error.issues)));
+        return;
+      }
+
+      const dayCount = differenceInDaysIso(parsed.data.fromDate, parsed.data.toDate);
+      if (!Number.isFinite(dayCount) || dayCount < 0 || dayCount > 366) {
+        next(new AppError(400, 'VALIDATION_ERROR', 'Date range must be between 0 and 366 days.'));
+        return;
+      }
+
+      const result = await deps.platformRepo.applyPlannerRoutine(
+        req.user!.id,
+        id,
+        parsed.data.fromDate,
+        parsed.data.toDate,
+      );
+
+      res.status(200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/planner/routines/:id/exceptions', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = extractUuidParam(req.params.id, 'id');
+      const routine = await deps.platformRepo.getPlannerRoutineById(req.user!.id, id);
+      if (!routine) {
+        next(new AppError(404, 'ROUTINE_NOT_FOUND', 'Planner routine not found.'));
+        return;
+      }
+      const items = await deps.platformRepo.listRoutineExceptions(req.user!.id, id);
+      res.status(200).json({ items });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/planner/routines/:id/exceptions/cancel', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const id = extractUuidParam(req.params.id, 'id');
+      const parsed = cancelRoutineOccurrenceSchema.safeParse(req.body);
+      if (!parsed.success) {
+        next(new AppError(400, 'VALIDATION_ERROR', 'Provide a valid occurrenceDate.', formatIssues(parsed.error.issues)));
+        return;
+      }
+      const result = await deps.platformRepo.cancelRoutineOccurrence(
+        req.user!.id,
+        id,
+        parsed.data.occurrenceDate,
+        parsed.data.reason,
+      );
+      if (result.status === 'not_found') {
+        next(new AppError(404, 'ROUTINE_NOT_FOUND', 'Planner routine not found.'));
+        return;
+      }
+      res.status(200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
   // --- Authenticated Revision System Endpoints ---
   router.get('/revision/items', requireAuth, async (req: AuthenticatedRequest, res, next) => {
     try {

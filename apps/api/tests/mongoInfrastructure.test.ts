@@ -10,8 +10,11 @@ import {
   GtoAttemptModel,
   InterviewAttemptModel,
   PiqProfileModel,
+  PlannerRoutineExceptionModel,
+  PlannerRoutineModel,
   PsychologyAttemptModel,
   SessionModel,
+  StudyTaskModel,
   TestAttemptModel,
   UserModel,
 } from '../src/db/models.js';
@@ -22,10 +25,12 @@ import {
 } from '../src/middleware/errorHandler.js';
 
 describe('MongoDB Infrastructure & Model Definitions', () => {
-  it('registers all 50 CDSIMA Mongoose models with explicit collection names', () => {
-    expect(ALL_MODELS.length).toBe(50);
+  it('registers all 52 CDSIMA Mongoose models with explicit collection names', () => {
+    expect(ALL_MODELS.length).toBe(52);
     const names = new Set(ALL_MODELS.map((m) => m.collection.name));
-    expect(names.size).toBe(50);
+    expect(names.size).toBe(52);
+    expect(names.has('planner_routines')).toBe(true);
+    expect(names.has('planner_routine_exceptions')).toBe(true);
     expect(names.has('users')).toBe(true);
     expect(names.has('sessions')).toBe(true);
     expect(names.has('questions')).toBe(true);
@@ -95,6 +100,35 @@ describe('MongoDB Infrastructure & Model Definitions', () => {
 
     expect(UserModel.schema.path('email').options.unique).toBe(true);
     expect(PiqProfileModel.schema.path('userId').options.unique).toBe(true);
+
+    expect(
+      hasIndex(
+        StudyTaskModel.schema.indexes(),
+        (k, o) =>
+          k.userId === 1 &&
+          k.routineId === 1 &&
+          k.occurrenceKey === 1 &&
+          o.unique === true,
+      ),
+    ).toBe(true);
+
+    expect(
+      hasIndex(
+        PlannerRoutineExceptionModel.schema.indexes(),
+        (k, o) =>
+          k.userId === 1 &&
+          k.routineId === 1 &&
+          k.occurrenceKey === 1 &&
+          o.unique === true,
+      ),
+    ).toBe(true);
+
+    expect(
+      hasIndex(
+        PlannerRoutineModel.schema.indexes(),
+        (k) => k.userId === 1 && k.status === 1 && k.startDate === 1,
+      ),
+    ).toBe(true);
   });
 
   it('validates user schema constraints without connecting to MongoDB', async () => {
