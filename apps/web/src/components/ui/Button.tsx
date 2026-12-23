@@ -12,16 +12,17 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-[var(--accent-primary-bg)] text-[var(--accent-primary-fg)] hover:bg-[var(--accent-primary-hover)] border border-[var(--border-strong)]/40',
+    'bg-[var(--accent-primary-bg)] text-[var(--accent-primary-fg)] hover:bg-[var(--accent-primary-hover)] border border-[var(--accent-primary)]/35 shadow-sm hover:shadow',
   secondary:
-    'bg-[var(--accent-tertiary)] text-white hover:opacity-90 border border-transparent',
+    'bg-[var(--accent-tertiary)] text-white hover:opacity-90 border border-transparent shadow-sm',
   olive:
-    'bg-[var(--accent-primary-bg)] text-[var(--accent-primary-fg)] hover:bg-[var(--accent-primary-hover)] border border-[var(--accent-primary)]/40',
+    'bg-[var(--accent-primary-bg)] text-[var(--accent-primary-fg)] hover:bg-[var(--accent-primary-hover)] border border-[var(--accent-primary)]/40 shadow-sm',
   outline:
-    'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] hover:bg-[var(--bg-surface-elevated)]',
+    'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] hover:bg-[var(--bg-surface-elevated)] hover:border-[var(--accent-primary)]/50',
   ghost:
-    'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-primary)] border border-transparent',
-  danger: 'bg-red-700 text-white hover:bg-red-800 border border-transparent',
+    'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-heading)] border border-transparent',
+  danger:
+    'bg-red-700 text-white hover:bg-red-800 border border-red-600/40 shadow-sm',
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
@@ -46,8 +47,9 @@ export function Button({
       disabled={disabled || isLoading}
       aria-busy={isLoading || undefined}
       className={[
-        'inline-flex items-center justify-center rounded-lg font-medium transition-colors',
-        'disabled:opacity-50 disabled:cursor-not-allowed',
+        'inline-flex items-center justify-center rounded-lg font-medium transition-all duration-150',
+        'active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/45 focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-canvas)]',
         VARIANT_CLASSES[variant],
         SIZE_CLASSES[size],
         className,

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isValidIanaTimezone, isValidIsoDate } from './plannerRecurrence.js';
 
 export const EXERCISE_CATEGORIES = [
   'running',
@@ -96,17 +97,54 @@ export const updateWorkoutPlanSchema = z
 export type UpdateWorkoutPlanInput = z.infer<typeof updateWorkoutPlanSchema>;
 
 // --- Study Planner Schemas ---
+const ISO_TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const validIsoDateSchema = (label = 'Date') =>
+  z
+    .string()
+    .regex(ISO_DATE_REGEX, `${label} must be YYYY-MM-DD.`)
+    .refine(isValidIsoDate, `${label} must be a valid calendar date.`);
+
+const validIanaTimezoneSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .refine(isValidIanaTimezone, 'Invalid IANA timezone identifier.');
+
+export const ROUTINE_STATUSES = ['active', 'paused', 'archived'] as const;
+export type RoutineStatus = (typeof ROUTINE_STATUSES)[number];
+
+export const OCCURRENCE_EDIT_SCOPES = [
+  'this_occurrence',
+  'this_and_future',
+  'template',
+] as const;
+export type OccurrenceEditScope = (typeof OCCURRENCE_EDIT_SCOPES)[number];
+
+export const ROUTINE_EXCEPTION_TYPES = ['cancelled', 'overridden'] as const;
+export type RoutineExceptionType = (typeof ROUTINE_EXCEPTION_TYPES)[number];
+
 export const createStudyTaskSchema = z
   .object({
     title: z.string().trim().min(2).max(160),
     subject: z.enum(PLANNER_SUBJECTS),
     topic: z.string().trim().max(120).default(''),
-    scheduledDate: z.string().regex(ISO_DATE_REGEX, 'scheduledDate must be YYYY-MM-DD.'),
-    deadline: z.string().regex(ISO_DATE_REGEX, 'deadline must be YYYY-MM-DD.').nullable().optional(),
+    scheduledDate: validIsoDateSchema('scheduledDate'),
+    deadline: validIsoDateSchema('deadline').nullable().optional(),
+    startTime: z.string().regex(ISO_TIME_REGEX).nullable().optional(),
+    endTime: z.string().regex(ISO_TIME_REGEX).nullable().optional(),
+    estimatedDurationMinutes: z.coerce.number().int().min(5).max(1440).nullable().optional(),
+    timezone: validIanaTimezoneSchema.nullable().optional(),
     priority: z.enum(TASK_PRIORITIES).default('medium'),
     notes: z.string().trim().max(800).default(''),
   })
-  .strict();
+  .strict()
+  .refine(
+    (data) => !data.startTime || !data.endTime || data.startTime < data.endTime,
+    { message: 'End time must be after start time.', path: ['endTime'] },
+  );
+
 export type CreateStudyTaskInput = z.infer<typeof createStudyTaskSchema>;
 
 export const updateStudyTaskSchema = z
@@ -114,14 +152,205 @@ export const updateStudyTaskSchema = z
     title: z.string().trim().min(2).max(160).optional(),
     subject: z.enum(PLANNER_SUBJECTS).optional(),
     topic: z.string().trim().max(120).optional(),
-    scheduledDate: z.string().regex(ISO_DATE_REGEX).optional(),
-    deadline: z.string().regex(ISO_DATE_REGEX).nullable().optional(),
+    scheduledDate: validIsoDateSchema('scheduledDate').optional(),
+    deadline: validIsoDateSchema('deadline').nullable().optional(),
+    startTime: z.string().regex(ISO_TIME_REGEX).nullable().optional(),
+    endTime: z.string().regex(ISO_TIME_REGEX).nullable().optional(),
+    estimatedDurationMinutes: z.coerce.number().int().min(5).max(1440).nullable().optional(),
+    timezone: validIanaTimezoneSchema.nullable().optional(),
     priority: z.enum(TASK_PRIORITIES).optional(),
     status: z.enum(TASK_STATUSES).optional(),
     notes: z.string().trim().max(800).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (data) => !data.startTime || !data.endTime || data.startTime < data.endTime,
+    { message: 'End time must be after start time.', path: ['endTime'] },
+  );
+
 export type UpdateStudyTaskInput = z.infer<typeof updateStudyTaskSchema>;
+
+export const rescheduleStudyTaskSchema = z
+  .object({
+    scheduledDate: validIsoDateSchema('scheduledDate'),
+    confirmed: z.literal(true),
+  })
+  .strict();
+
+export type RescheduleStudyTaskInput = z.infer<typeof rescheduleStudyTaskSchema>;
+
+export const ROUTINE_MODES = ['daily', 'weekly'] as const;
+export type RoutineMode = (typeof ROUTINE_MODES)[number];
+
+export const ROUTINE_REPEAT_TYPES = [
+  'never',
+  'daily',
+  'weekdays',
+  'weekends',
+  'weekly',
+  'custom',
+] as const;
+export type RoutineRepeatType = (typeof ROUTINE_REPEAT_TYPES)[number];
+
+export const createPlannerRoutineSchema = z
+  .object({
+    title: z.string().trim().min(2).max(120),
+    mode: z.enum(ROUTINE_MODES),
+    subject: z.enum(PLANNER_SUBJECTS),
+    topic: z.string().trim().max(120).default(''),
+    notes: z.string().trim().max(800).default(''),
+    priority: z.enum(TASK_PRIORITIES).default('medium'),
+    startTime: z.string().regex(ISO_TIME_REGEX).nullable().optional(),
+    endTime: z.string().regex(ISO_TIME_REGEX).nullable().optional(),
+    estimatedDurationMinutes: z.coerce.number().int().min(5).max(1440).nullable().optional(),
+    timezone: validIanaTimezoneSchema,
+    repeatType: z.enum(ROUTINE_REPEAT_TYPES).default('weekly'),
+    repeatInterval: z.coerce.number().int().min(1).max(52).default(1),
+    daysOfWeek: z.array(z.number().int().min(0).max(6)).max(7).default([]),
+    startDate: validIsoDateSchema('startDate'),
+    endDate: validIsoDateSchema('endDate').nullable().optional(),
+  })
+  .strict()
+  .refine(
+    (data) => !data.startTime || !data.endTime || data.startTime < data.endTime,
+    { message: 'End time must be after start time.', path: ['endTime'] },
+  )
+  .refine(
+    (data) => data.repeatType !== 'weekly' || data.daysOfWeek.length > 0,
+    { message: 'Select at least one weekday for a weekly routine.', path: ['daysOfWeek'] },
+  )
+  .refine(
+    (data) => !data.endDate || data.endDate >= data.startDate,
+    { message: 'End date cannot be before start date.', path: ['endDate'] },
+  );
+
+export type CreatePlannerRoutineInput = z.infer<typeof createPlannerRoutineSchema>;
+
+export const updatePlannerRoutineSchema = z
+  .object({
+    title: z.string().trim().min(2).max(120).optional(),
+    mode: z.enum(ROUTINE_MODES).optional(),
+    subject: z.enum(PLANNER_SUBJECTS).optional(),
+    topic: z.string().trim().max(120).optional(),
+    notes: z.string().trim().max(800).optional(),
+    priority: z.enum(TASK_PRIORITIES).optional(),
+    startTime: z.string().regex(ISO_TIME_REGEX).nullable().optional(),
+    endTime: z.string().regex(ISO_TIME_REGEX).nullable().optional(),
+    estimatedDurationMinutes: z.coerce.number().int().min(5).max(1440).nullable().optional(),
+    timezone: validIanaTimezoneSchema.optional(),
+    repeatType: z.enum(ROUTINE_REPEAT_TYPES).optional(),
+    repeatInterval: z.coerce.number().int().min(1).max(52).optional(),
+    daysOfWeek: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+    startDate: validIsoDateSchema('startDate').optional(),
+    endDate: validIsoDateSchema('endDate').nullable().optional(),
+    isActive: z.boolean().optional(),
+    status: z.enum(ROUTINE_STATUSES).optional(),
+  })
+  .strict();
+
+export type UpdatePlannerRoutineInput = z.infer<typeof updatePlannerRoutineSchema>;
+
+export const applyPlannerRoutineSchema = z
+  .object({
+    fromDate: validIsoDateSchema('fromDate'),
+    toDate: validIsoDateSchema('toDate'),
+  })
+  .strict()
+  .refine(
+    (data) => data.fromDate <= data.toDate,
+    { message: 'toDate cannot be before fromDate.', path: ['toDate'] },
+  );
+
+export type ApplyPlannerRoutineInput = z.infer<typeof applyPlannerRoutineSchema>;
+
+export const cancelRoutineOccurrenceSchema = z
+  .object({
+    occurrenceDate: validIsoDateSchema('occurrenceDate'),
+    reason: z.string().trim().max(240).optional().default(''),
+  })
+  .strict();
+
+export type CancelRoutineOccurrenceInput = z.infer<typeof cancelRoutineOccurrenceSchema>;
+
+export const updateRoutineOccurrenceSchema = z
+  .object({
+    scope: z.enum(OCCURRENCE_EDIT_SCOPES),
+    title: z.string().trim().min(2).max(160).optional(),
+    subject: z.enum(PLANNER_SUBJECTS).optional(),
+    topic: z.string().trim().max(120).optional(),
+    notes: z.string().trim().max(800).optional(),
+    priority: z.enum(TASK_PRIORITIES).optional(),
+    status: z.enum(TASK_STATUSES).optional(),
+    scheduledDate: validIsoDateSchema('scheduledDate').optional(),
+    deadline: validIsoDateSchema('deadline').nullable().optional(),
+    startTime: z.string().regex(ISO_TIME_REGEX).nullable().optional(),
+    endTime: z.string().regex(ISO_TIME_REGEX).nullable().optional(),
+    estimatedDurationMinutes: z.coerce.number().int().min(5).max(1440).nullable().optional(),
+    timezone: validIanaTimezoneSchema.optional(),
+    mode: z.enum(ROUTINE_MODES).optional(),
+    repeatType: z.enum(ROUTINE_REPEAT_TYPES).optional(),
+    repeatInterval: z.coerce.number().int().min(1).max(52).optional(),
+    daysOfWeek: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+    startDate: validIsoDateSchema('startDate').optional(),
+    endDate: validIsoDateSchema('endDate').nullable().optional(),
+  })
+  .strict()
+  .refine(
+    (data) => !data.startTime || !data.endTime || data.startTime < data.endTime,
+    { message: 'End time must be after start time.', path: ['endTime'] },
+  );
+
+export type UpdateRoutineOccurrenceInput = z.infer<typeof updateRoutineOccurrenceSchema>;
+
+export interface PlannerRoutineDTO {
+  id: string;
+  userId: string;
+  title: string;
+  mode: RoutineMode;
+  subject: PlannerSubject;
+  topic: string;
+  notes: string;
+  priority: TaskPriority;
+  startTime: string | null;
+  endTime: string | null;
+  estimatedDurationMinutes: number | null;
+  timezone: string;
+  repeatType: RoutineRepeatType;
+  repeatInterval: number;
+  daysOfWeek: number[];
+  startDate: string;
+  endDate: string | null;
+  isActive: boolean;
+  status?: RoutineStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlannerRoutineExceptionDTO {
+  id: string;
+  userId: string;
+  routineId: string;
+  occurrenceKey: string;
+  occurrenceDate: string;
+  exceptionType: RoutineExceptionType;
+  taskId: string | null;
+  reason: string;
+  overrideData: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudyTaskFilterParams {
+  subject?: PlannerSubject;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  date?: string;
+  fromDate?: string;
+  toDate?: string;
+  search?: string;
+  sortBy?: 'scheduledDate' | 'priority' | 'title' | 'status' | 'createdAt';
+  sortOrder?: 'asc' | 'desc';
+}
 
 // --- Revision Schemas ---
 export const createRevisionItemSchema = z
@@ -245,9 +474,18 @@ export interface StudyTaskDTO {
   topic: string;
   scheduledDate: string;
   deadline: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  estimatedDurationMinutes?: number | null;
+  timezone?: string | null;
+  startAt?: string | null;
+  endAt?: string | null;
   priority: TaskPriority;
   status: TaskStatus;
   notes: string;
+  routineId?: string | null;
+  occurrenceKey?: string | null;
+  isException?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -344,3 +582,5 @@ export function formatPace(paceMinPerKm: number): string {
   const secs = Math.round((paceMinPerKm - mins) * 60);
   return `${mins}:${String(secs === 60 ? 59 : secs).padStart(2, '0')} /km`;
 }
+
+

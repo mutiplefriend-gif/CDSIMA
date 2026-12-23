@@ -34,21 +34,30 @@ export function ThemeSwitcher({ variant = 'compact', className = '' }: ThemeSwit
               aria-checked={active}
               onClick={() => setTheme(option.id)}
               className={[
-                'flex flex-col items-start gap-2 rounded-xl border p-3.5 text-left transition-all',
+                'group flex flex-col items-start gap-2.5 rounded-2xl border p-4 text-left transition-all duration-150',
                 active
-                  ? 'border-[var(--accent-secondary)] bg-[var(--accent-secondary-soft)] shadow-sm'
+                  ? 'border-[var(--accent-secondary)] bg-[var(--accent-secondary-soft)] shadow-[var(--shadow-card)]'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-elevated)]',
               ].join(' ')}
             >
               <div className="flex w-full items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--text-heading)]">
-                  <Icon
-                    className="h-4 w-4 shrink-0"
-                    style={{
-                      color: active ? 'var(--accent-secondary)' : 'var(--accent-primary)',
-                    }}
-                    aria-hidden="true"
-                  />
+                  <span
+                    className={[
+                      'flex h-7 w-7 items-center justify-center rounded-lg border transition-colors',
+                      active
+                        ? 'border-[var(--accent-secondary-border)] bg-[var(--bg-surface)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]',
+                    ].join(' ')}
+                  >
+                    <Icon
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{
+                        color: active ? 'var(--accent-secondary)' : 'var(--accent-primary)',
+                      }}
+                      aria-hidden="true"
+                    />
+                  </span>
                   {option.label}
                 </span>
                 {active ? (
@@ -69,21 +78,21 @@ export function ThemeSwitcher({ variant = 'compact', className = '' }: ThemeSwit
               <div className="mt-auto flex items-center gap-1.5 pt-1" aria-hidden="true">
                 {option.id === 'dark' ? (
                   <>
-                    <span className="h-3 w-3 rounded-full border border-white/20 bg-[#060706]" />
-                    <span className="h-3 w-3 rounded-full border border-white/20 bg-[#1A1D1B]" />
-                    <span className="h-3 w-3 rounded-full border border-white/20 bg-[#A3B977]" />
+                    <span className="h-3.5 w-6 rounded-full border border-white/15 bg-[#09090B]" />
+                    <span className="h-3.5 w-3.5 rounded-full border border-white/20 bg-[#181A1F]" />
+                    <span className="h-3.5 w-3.5 rounded-full border border-white/20 bg-[#7FC4A4]" />
                   </>
                 ) : option.id === 'light' ? (
                   <>
-                    <span className="h-3 w-3 rounded-full border border-black/15 bg-[#F3F2EC]" />
-                    <span className="h-3 w-3 rounded-full border border-black/15 bg-[#FFFFFF]" />
-                    <span className="h-3 w-3 rounded-full border border-black/15 bg-[#3F522A]" />
+                    <span className="h-3.5 w-6 rounded-full border border-black/15 bg-[#F5F4EF]" />
+                    <span className="h-3.5 w-3.5 rounded-full border border-black/15 bg-[#FFFFFF]" />
+                    <span className="h-3.5 w-3.5 rounded-full border border-black/15 bg-[#344A24]" />
                   </>
                 ) : (
                   <>
-                    <span className="h-3 w-3 rounded-full border border-white/20 bg-[#10150F]" />
-                    <span className="h-3 w-3 rounded-full border border-white/20 bg-[#485C2C]" />
-                    <span className="h-3 w-3 rounded-full border border-white/20 bg-[#CCB780]" />
+                    <span className="h-3.5 w-6 rounded-full border border-white/20 bg-[#0D120C]" />
+                    <span className="h-3.5 w-3.5 rounded-full border border-white/20 bg-[#45592A]" />
+                    <span className="h-3.5 w-3.5 rounded-full border border-white/20 bg-[#D1BC82]" />
                   </>
                 )}
               </div>
@@ -99,7 +108,7 @@ export function ThemeSwitcher({ variant = 'compact', className = '' }: ThemeSwit
       role="radiogroup"
       aria-label="Select theme"
       className={[
-        'inline-flex items-center rounded-lg border p-0.5 gap-0.5',
+        'inline-flex items-center rounded-xl border p-0.5 gap-0.5 shadow-sm',
         'border-[var(--border-subtle)] bg-[var(--bg-surface-muted)]',
         className,
       ].join(' ')}
@@ -117,10 +126,10 @@ export function ThemeSwitcher({ variant = 'compact', className = '' }: ThemeSwit
             title={`${option.label} mode`}
             onClick={() => setTheme(option.id)}
             className={[
-              'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap',
+              'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all duration-150 whitespace-nowrap',
               active
-                ? 'bg-[var(--accent-primary-bg)] text-[var(--accent-primary-fg)] shadow-sm'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-primary)]',
+                ? 'bg-[var(--accent-primary-bg)] text-[var(--accent-primary-fg)] shadow-sm ring-1 ring-[var(--accent-primary)]/30'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-heading)]',
             ].join(' ')}
           >
             <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

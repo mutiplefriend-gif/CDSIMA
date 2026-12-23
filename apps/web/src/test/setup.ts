@@ -27,3 +27,12 @@ if (typeof window !== 'undefined' && !window.localStorage) {
     configurable: true,
   });
 }
+
+if (typeof window !== 'undefined' && typeof window.ResizeObserver === 'undefined') {
+  class ResizeObserverStub {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  window.ResizeObserver = ResizeObserverStub;
+}
