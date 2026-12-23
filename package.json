@@ -13,7 +13,7 @@
     "dev:api": "npm --workspace @cdsima/api run dev",
     "dev:web": "npm --workspace @cdsima/web run dev",
     "build": "npm --workspace @cdsima/shared run build && npm --workspace @cdsima/api run build && npm --workspace @cdsima/web run build",
-    "typecheck": "npm --workspace @cdsima/shared run typecheck && npm --workspace @cdsima/api run typecheck && npm --workspace @cdsima/web run typecheck",
+    "typecheck": "npm --workspace @cdsima/shared run build && npm --workspace @cdsima/shared run typecheck && npm --workspace @cdsima/api run typecheck && npm --workspace @cdsima/web run typecheck",
     "lint": "eslint . --max-warnings=0",
     "test": "npm --workspace @cdsima/shared run test && npm --workspace @cdsima/api run test && npm --workspace @cdsima/web run test",
     "test:integration": "npm --workspace @cdsima/api run test:integration",
