@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-theme="army">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CDSIMA — CDS, SSB &amp; IMA Preparation Academy</title>
+    <script>
+      (function () {
+        try {
+          var saved = window.localStorage.getItem('cdsima_theme_v1');
+          var theme = saved === 'dark' || saved === 'light' || saved === 'army' ? saved : 'army';
+          document.documentElement.setAttribute('data-theme', theme);
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'army');
+        }
+      })();
+    </script>
+  </head>
+  <body class="antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

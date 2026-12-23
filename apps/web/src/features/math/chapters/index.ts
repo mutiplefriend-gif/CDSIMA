@@ -1,0 +1,129 @@
+import type { MathChapterContent, MathQuestionItem } from '../mathTypes.js';
+import { NUMBER_SYSTEM_CHAPTER, QUADRATIC_EQUATIONS_CHAPTER } from './arithmeticAlgebra.js';
+import {
+  FRACTIONS_DECIMALS_CHAPTER,
+  HCF_LCM_CHAPTER,
+  PRIMES_DIVISIBILITY_CHAPTER,
+  SIMPLIFICATION_BODMAS_CHAPTER,
+  SURDS_INDICES_CHAPTER,
+} from './arithmeticBatch1.js';
+import {
+  PERCENTAGE_CHAPTER,
+  PROFIT_LOSS_CHAPTER,
+  RATIO_PROPORTION_CHAPTER,
+  SI_CI_CHAPTER,
+  SQUARE_CUBE_ROOTS_CHAPTER,
+} from './arithmeticBatch2.js';
+import {
+  AVERAGE_CHAPTER,
+  MIXTURE_ALLIGATION_CHAPTER,
+  PARTNERSHIP_CHAPTER,
+  TIME_SPEED_DISTANCE_CHAPTER,
+  TIME_WORK_PIPES_CHAPTER,
+} from './arithmeticBatch3.js';
+import {
+  FACTORISATION_CHAPTER,
+  ALGEBRAIC_IDENTITIES_CHAPTER,
+  LINEAR_EQUATIONS_CHAPTER,
+  POLYNOMIALS_CHAPTER,
+} from './algebraBatch1.js';
+import {
+  LINEAR_INEQUALITIES_CHAPTER,
+  LOGARITHMS_CHAPTER,
+  SEQUENCES_AP_GP_CHAPTER,
+  SETS_RELATIONS_CHAPTER,
+} from './algebraBatch2.js';
+import {
+  ANGLES_DEGREE_RADIAN_CHAPTER,
+  HEIGHTS_DISTANCES_CHAPTER,
+  TRIG_EQUATIONS_CHAPTER,
+  TRIG_GRAPHS_CHAPTER,
+  TRIG_RATIOS_CHAPTER,
+} from './trigBatch.js';
+import { TRIANGLES_CHAPTER, TRIG_IDENTITIES_CHAPTER } from './trigGeometry.js';
+import {
+  CIRCLES_CHAPTER,
+  LINES_ANGLES_CHAPTER,
+  POLYGONS_CHAPTER,
+  QUADRILATERALS_CHAPTER,
+} from './geometryBatch.js';
+import {
+  COMBINED_SOLIDS_CHAPTER,
+  DATA_FREQUENCY_CHAPTER,
+  GRAPHS_HISTOGRAMS_CHAPTER,
+  PERIMETER_AREA_2D_CHAPTER,
+} from './mensStatsBatch.js';
+import { CENTRAL_TENDENCY_CHAPTER, SURFACE_AREA_VOLUME_CHAPTER } from './mensurationStats.js';
+
+export const AUTHORED_MATH_CHAPTERS: readonly MathChapterContent[] = [
+  // Arithmetic (16)
+  NUMBER_SYSTEM_CHAPTER,
+  PRIMES_DIVISIBILITY_CHAPTER,
+  HCF_LCM_CHAPTER,
+  SIMPLIFICATION_BODMAS_CHAPTER,
+  FRACTIONS_DECIMALS_CHAPTER,
+  SURDS_INDICES_CHAPTER,
+  SQUARE_CUBE_ROOTS_CHAPTER,
+  RATIO_PROPORTION_CHAPTER,
+  PERCENTAGE_CHAPTER,
+  PROFIT_LOSS_CHAPTER,
+  SI_CI_CHAPTER,
+  AVERAGE_CHAPTER,
+  MIXTURE_ALLIGATION_CHAPTER,
+  TIME_WORK_PIPES_CHAPTER,
+  TIME_SPEED_DISTANCE_CHAPTER,
+  PARTNERSHIP_CHAPTER,
+  // Algebra (9)
+  ALGEBRAIC_IDENTITIES_CHAPTER,
+  FACTORISATION_CHAPTER,
+  LINEAR_EQUATIONS_CHAPTER,
+  QUADRATIC_EQUATIONS_CHAPTER,
+  POLYNOMIALS_CHAPTER,
+  LOGARITHMS_CHAPTER,
+  LINEAR_INEQUALITIES_CHAPTER,
+  SETS_RELATIONS_CHAPTER,
+  SEQUENCES_AP_GP_CHAPTER,
+  // Trigonometry (6)
+  ANGLES_DEGREE_RADIAN_CHAPTER,
+  TRIG_RATIOS_CHAPTER,
+  TRIG_IDENTITIES_CHAPTER,
+  TRIG_EQUATIONS_CHAPTER,
+  HEIGHTS_DISTANCES_CHAPTER,
+  TRIG_GRAPHS_CHAPTER,
+  // Geometry (5)
+  LINES_ANGLES_CHAPTER,
+  TRIANGLES_CHAPTER,
+  QUADRILATERALS_CHAPTER,
+  POLYGONS_CHAPTER,
+  CIRCLES_CHAPTER,
+  // Mensuration (3)
+  PERIMETER_AREA_2D_CHAPTER,
+  SURFACE_AREA_VOLUME_CHAPTER,
+  COMBINED_SOLIDS_CHAPTER,
+  // Statistics (3)
+  DATA_FREQUENCY_CHAPTER,
+  GRAPHS_HISTOGRAMS_CHAPTER,
+  CENTRAL_TENDENCY_CHAPTER,
+] as const;
+
+export function findAuthoredMathChapter(slug: string): MathChapterContent | undefined {
+  return AUTHORED_MATH_CHAPTERS.find((c) => c.slug === slug);
+}
+
+/**
+ * Mixed-topic CDS-level practice test selecting 2 questions per branch (12 total)
+ * from verified original practice items across the 42-chapter catalogue.
+ */
+export function getMixedTopicMathTest(): MathQuestionItem[] {
+  const byBranch = new Map<string, MathQuestionItem[]>();
+  for (const ch of AUTHORED_MATH_CHAPTERS) {
+    const list = byBranch.get(ch.branch) ?? [];
+    list.push(...ch.part13CdsLevelQuestions);
+    byBranch.set(ch.branch, list);
+  }
+  const picked: MathQuestionItem[] = [];
+  for (const list of byBranch.values()) {
+    picked.push(...list.slice(0, 2));
+  }
+  return picked;
+}
