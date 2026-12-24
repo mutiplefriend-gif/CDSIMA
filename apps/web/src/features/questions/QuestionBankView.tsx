@@ -133,6 +133,26 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
           throw new Error(`HTTP ${res.status}`);
         }
         const data = (await res.json()) as PaginatedQuestionsDTO;
+        // A reachable API can still return an empty collection when the database
+        // has not been seeded. Keep Practice usable with clearly labelled authored
+        // samples; never substitute samples into the official PYQ archive.
+        if (mode === 'practice' && data.items.length === 0) {
+          const local = filterSamples({
+            subject,
+            sourceType: sourceType || 'practice',
+            examYear,
+            examSession,
+            academyScope,
+            difficulty,
+            q,
+            sort,
+          });
+          setApiUnavailable(true);
+          setItems(local.slice((page - 1) * limit, page * limit));
+          setTotal(local.length);
+          setTotalPages(local.length === 0 ? 0 : Math.ceil(local.length / limit));
+          return;
+        }
         setApiUnavailable(false);
         setItems(data.items);
         setTotal(data.total);
@@ -274,10 +294,10 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
         <CardHeader title={title} subtitle={subtitle} />
 
         {apiUnavailable ? (
-          <Alert tone="warning" title="Demo / Offline Mode (Database Unavailable)">
-            Live MongoDB question API is currently unreachable. Showing clearly labeled{' '}
-            <strong>original CDSIMA demo practice questions</strong> only — zero fabricated or
-            copyrighted official UPSC PYQs are included.
+          <Alert tone="warning" title="Original Practice Sample Mode">
+            The question database is unavailable or has no published practice questions yet.
+            Showing clearly labeled <strong>original CDSIMA demo practice questions</strong> so
+            Practice remains usable. Official UPSC PYQs are never replaced with demo content.
           </Alert>
         ) : null}
 
