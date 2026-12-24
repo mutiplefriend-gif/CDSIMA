@@ -57,4 +57,23 @@ describe('Phase 11 Question Bank & PYQ Pages', () => {
     fireEvent.click(saveButtons[0]!);
     expect(screen.getByRole('button', { name: 'Saved (1)' })).toBeInTheDocument();
   });
+  it('keeps Practice usable when the API responds successfully but the question collection is empty', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ items: [], page: 1, limit: 10, total: 0, totalPages: 0 }),
+    } as Response);
+
+    render(
+      <MemoryRouter>
+        <PracticePage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/sin²\(theta\) \+ cos²\(theta\)/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText('Original Practice Sample Mode')).toBeInTheDocument();
+    expect(screen.getAllByText('DEMO SAMPLE').length).toBeGreaterThan(0);
+  });
+
 });
