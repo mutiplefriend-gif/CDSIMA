@@ -3,11 +3,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { CdsPage } from './CdsPage.js';
 
-const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 function renderCdsAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]} future={ROUTER_FUTURE}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/cds" element={<CdsPage />} />
         <Route path="/cds/:section" element={<CdsPage />} />

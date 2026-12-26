@@ -12,6 +12,9 @@ import { MongoSsbPsychologyRepository } from './modules/ssb/psychologyRepository
 import { MongoSsbGtoRepository } from './modules/ssb/gtoRepository.js';
 import { MongoSsbInterviewRepository } from './modules/ssb/interviewRepository.js';
 import { MongoPlatformRepository } from './modules/platform/platformRepository.js';
+import { MongoCurrentAffairsRepository } from './modules/currentAffairs/currentAffairsRepository.js';
+import { MongoDefenceRepository } from './modules/defence/defenceRepository.js';
+import { MongoStudyRepository } from './modules/study/studyRepository.js';
 
 const env = parseEnv();
 const aiConfigured = Boolean(env.AI_PROVIDER.trim() && env.AI_API_KEY.trim());
@@ -48,6 +51,9 @@ async function bootstrap(): Promise<void> {
     gtoRepo: new MongoSsbGtoRepository(),
     interviewRepo: new MongoSsbInterviewRepository(),
     platformRepo: new MongoPlatformRepository(),
+    caRepo: new MongoCurrentAffairsRepository(),
+    defenceRepo: new MongoDefenceRepository(),
+    studyRepo: new MongoStudyRepository(),
   });
 
   const server = app.listen(env.PORT, () => {

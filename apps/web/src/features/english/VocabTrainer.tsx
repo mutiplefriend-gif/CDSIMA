@@ -1,5 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { useAuth } from '../auth/AuthContext.js';
+import {
+  deleteStudyVocab,
+  fetchStudyProgress,
+  migrateStudySubject,
+  upsertStudyVocab,
+} from '../study/studyApi.js';
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Input } from '../../components/ui/index.js';
 
 export type VocabRevisionStatus = 'new' | 'learning' | 'review_soon' | 'mastered';
@@ -63,7 +70,14 @@ function saveVocab(entries: VocabEntry[]) {
 }
 
 export function VocabTrainer() {
-  const [entries, setEntries] = useState<VocabEntry[]>(() => loadVocab());
+  const { user } = useAuth();
+  const userId = user?.id;
+  const isAuthenticated = Boolean(userId);
+  const [entries, setEntries] = useState<VocabEntry[]>(() =>
+    isAuthenticated ? [...STARTER_VOCAB] : loadVocab(),
+  );
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'synced' | 'error'>('idle');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<VocabRevisionStatus | 'all'>('all');
 
@@ -75,19 +89,117 @@ export function VocabTrainer() {
   const [example, setExample] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
+  const loadServerVocab = useCallback(async () => {
+    if (!isAuthenticated || !userId) {
+      setEntries(loadVocab());
+      setSyncStatus('idle');
+      setSyncError(null);
+      return;
+    }
+    setSyncError(null);
+    try {
+      const rawGuest = window.localStorage.getItem(STORAGE_KEY);
+      if (rawGuest) {
+        const guestEntries = JSON.parse(rawGuest) as VocabEntry[];
+        const modifiedGuest = Array.isArray(guestEntries)
+          ? guestEntries.filter((e) => e.isCustom || e.status !== 'new')
+          : [];
+        if (modifiedGuest.length > 0) {
+          await migrateStudySubject('english', {
+            chapters: [],
+            weakBranches: [],
+            vocabItems: modifiedGuest.map((e) => ({
+              entryId: e.id,
+              word: e.word,
+              partOfSpeech: e.partOfSpeech,
+              meaning: e.meaning,
+              hindiMeaning: e.hindiMeaning,
+              synonyms: e.synonyms,
+              antonyms: e.antonyms,
+              exampleSentence: e.exampleSentence,
+              difficulty: e.difficulty,
+              status: e.status,
+              nextReviewDate: e.nextReviewDate,
+              isCustom: Boolean(e.isCustom),
+            })),
+          });
+          window.localStorage.removeItem(STORAGE_KEY);
+        }
+      }
+      const data = await fetchStudyProgress('english');
+      const byId = new Map<string, VocabEntry>();
+      for (const starter of STARTER_VOCAB) byId.set(starter.id, { ...starter });
+      const customList: VocabEntry[] = [];
+      for (const item of data.vocabItems) {
+        const mapped: VocabEntry = {
+          id: item.entryId,
+          word: item.word,
+          partOfSpeech: item.partOfSpeech,
+          meaning: item.meaning,
+          hindiMeaning: item.hindiMeaning ?? undefined,
+          synonyms: item.synonyms,
+          antonyms: item.antonyms,
+          exampleSentence: item.exampleSentence,
+          difficulty: item.difficulty,
+          status: item.status,
+          nextReviewDate: item.nextReviewDate,
+          isCustom: item.isCustom,
+        };
+        if (mapped.isCustom && !byId.has(mapped.id)) {
+          customList.push(mapped);
+        } else {
+          byId.set(mapped.id, mapped);
+        }
+      }
+      setEntries([...customList, ...byId.values()]);
+      setSyncStatus('synced');
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Unable to sync vocabulary deck.');
+    }
+  }, [isAuthenticated, userId]);
+
+  useEffect(() => {
+    void loadServerVocab();
+  }, [loadServerVocab]);
+
   function updateEntries(next: VocabEntry[]) {
     setEntries(next);
-    saveVocab(next);
+    if (!isAuthenticated) {
+      saveVocab(next);
+    }
   }
 
   function handleCycleStatus(id: string, nextStatus: VocabRevisionStatus) {
-    updateEntries(
-      entries.map((entry) =>
-        entry.id === id
-          ? { ...entry, status: nextStatus, nextReviewDate: computeNextReview(nextStatus) }
-          : entry,
-      ),
-    );
+    const nextReviewDate = computeNextReview(nextStatus);
+    let updatedItem: VocabEntry | undefined;
+    const nextList = entries.map((entry) => {
+      if (entry.id === id) {
+        updatedItem = { ...entry, status: nextStatus, nextReviewDate };
+        return updatedItem;
+      }
+      return entry;
+    });
+    updateEntries(nextList);
+    if (isAuthenticated && updatedItem) {
+      setSyncError(null);
+      void upsertStudyVocab({
+        entryId: updatedItem.id,
+        word: updatedItem.word,
+        partOfSpeech: updatedItem.partOfSpeech,
+        meaning: updatedItem.meaning,
+        hindiMeaning: updatedItem.hindiMeaning,
+        synonyms: updatedItem.synonyms,
+        antonyms: updatedItem.antonyms,
+        exampleSentence: updatedItem.exampleSentence,
+        difficulty: updatedItem.difficulty,
+        status: updatedItem.status,
+        nextReviewDate: updatedItem.nextReviewDate,
+        isCustom: Boolean(updatedItem.isCustom),
+      }).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to save vocabulary status.');
+      });
+    }
   }
 
   function handleAddWord(e: React.FormEvent) {
@@ -111,6 +223,24 @@ export function VocabTrainer() {
       isCustom: true,
     };
     updateEntries([newEntry, ...entries]);
+    if (isAuthenticated) {
+      setSyncError(null);
+      void upsertStudyVocab({
+        entryId: newEntry.id,
+        word: newEntry.word,
+        partOfSpeech: newEntry.partOfSpeech,
+        meaning: newEntry.meaning,
+        synonyms: newEntry.synonyms,
+        antonyms: newEntry.antonyms,
+        exampleSentence: newEntry.exampleSentence,
+        difficulty: newEntry.difficulty,
+        status: newEntry.status,
+        nextReviewDate: newEntry.nextReviewDate,
+        isCustom: true,
+      }).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to save custom word to server.');
+      });
+    }
     setWord('');
     setMeaning('');
     setSynonyms('');
@@ -120,6 +250,12 @@ export function VocabTrainer() {
 
   function handleDelete(id: string) {
     updateEntries(entries.filter((e) => e.id !== id));
+    if (isAuthenticated) {
+      setSyncError(null);
+      void deleteStudyVocab(id).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to delete word from server.');
+      });
+    }
   }
 
   const filtered = useMemo(() => {
@@ -142,12 +278,20 @@ export function VocabTrainer() {
       <Card padding="lg">
         <CardHeader
           title="Vocabulary Revision Lab (Spaced Workflow)"
-          subtitle={`${masteredCount} of ${entries.length} words mastered • Stored locally in browser`}
+          subtitle={`${masteredCount} of ${entries.length} words mastered • ${syncStatus === 'synced' ? 'Synced to account' : 'Guest local browser mode'}`}
         />
-        <Alert tone="info" title="Local Browser Persistence Notice" className="mb-4">
-          Your custom vocabulary words and spaced-revision schedule (<code>+1d Learning</code>,{' '}
-          <code>+3d Review Soon</code>, <code>+7d Mastered</code>) are saved strictly in browser{' '}
-          <code>localStorage</code> for fast offline vocabulary practice.
+        {syncError ? (
+          <Alert tone="error" title="Sync Notice" className="mb-3">
+            {syncError}{' '}
+            <button type="button" className="underline font-semibold" onClick={() => void loadServerVocab()}>
+              Retry
+            </button>
+          </Alert>
+        ) : null}
+        <Alert tone="info" title={isAuthenticated ? 'Account Sync Enabled' : 'Local Guest Mode'} className="mb-4">
+          {isAuthenticated
+            ? 'Your custom vocabulary words and spaced-revision schedule (+1d Learning, +3d Review Soon, +7d Mastered) are persisted in your account.'
+            : 'Sign in to sync your custom vocabulary deck across devices. Guests save locally in browser storage.'}
         </Alert>
 
         <form onSubmit={handleAddWord} className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">

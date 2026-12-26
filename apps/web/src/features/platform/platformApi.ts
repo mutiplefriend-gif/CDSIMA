@@ -72,6 +72,9 @@ export function describePlatformError(err: unknown): string {
     if (err.status === 401 || err.code === 'UNAUTHENTICATED') {
       return 'Please sign in to access personal tracking and saved data.';
     }
+    if (err.status === 429 || err.code === 'RATE_LIMITED') {
+      return 'Too many requests right now (429). Please wait a moment and retry.';
+    }
     if (err.status === 403) {
       return 'You do not have permission to perform this action.';
     }

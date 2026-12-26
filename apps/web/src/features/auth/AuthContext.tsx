@@ -1,6 +1,37 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { AuthenticatedUserDTO, LoginInput, RegisterInput } from '@cdsima/shared';
 
+interface AuthErrorDetail {
+  field: string;
+  message: string;
+}
+
+export class AuthApiError extends Error {
+  public readonly code?: string;
+  public readonly status: number;
+  public readonly fieldErrors: Record<string, string>;
+
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    details?: AuthErrorDetail[],
+  ) {
+    super(message);
+    this.name = 'AuthApiError';
+    this.status = status;
+    this.code = code;
+    this.fieldErrors = {};
+    if (Array.isArray(details)) {
+      for (const detail of details) {
+        if (detail.field && detail.message && !this.fieldErrors[detail.field]) {
+          this.fieldErrors[detail.field] = detail.message;
+        }
+      }
+    }
+  }
+}
+
 interface AuthContextValue {
   user: AuthenticatedUserDTO | null;
   loading: boolean;
@@ -12,13 +43,41 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-async function parseApiError(res: Response, fallback: string): Promise<string> {
+async function parseApiError(res: Response, fallback: string): Promise<AuthApiError> {
   try {
-    const body = (await res.json()) as { error?: { message?: string } };
-    return body.error?.message ?? fallback;
+    const body = (await res.json()) as {
+      error?: {
+        code?: string;
+        message?: string;
+        details?: AuthErrorDetail[];
+      };
+    };
+    return new AuthApiError(
+      body.error?.message ?? fallback,
+      res.status,
+      body.error?.code,
+      body.error?.details,
+    );
   } catch {
-    return fallback;
+    return new AuthApiError(fallback, res.status);
   }
+}
+
+let inflightAuthMe: Promise<{ ok: boolean; user: AuthenticatedUserDTO | null }> | null = null;
+
+function fetchAuthMeDeduped(): Promise<{ ok: boolean; user: AuthenticatedUserDTO | null }> {
+  if (inflightAuthMe) return inflightAuthMe;
+  inflightAuthMe = fetch('/api/auth/me', { credentials: 'include' })
+    .then(async (res) => {
+      if (!res.ok) return { ok: false, user: null };
+      const data = (await res.json()) as { user: AuthenticatedUserDTO };
+      return { ok: true, user: data.user };
+    })
+    .catch(() => ({ ok: false, user: null }))
+    .finally(() => {
+      inflightAuthMe = null;
+    });
+  return inflightAuthMe;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -27,15 +86,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshUser = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/me', { credentials: 'include' });
-      if (!res.ok) {
-        setUser(null);
-        return;
-      }
-      const data = (await res.json()) as { user: AuthenticatedUserDTO };
-      setUser(data.user);
-    } catch {
-      setUser(null);
+      const result = await fetchAuthMeDeduped();
+      setUser(result.ok ? result.user : null);
     } finally {
       setLoading(false);
     }
@@ -53,7 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify(input),
     });
     if (!res.ok) {
-      throw new Error(await parseApiError(res, 'Sign in failed.'));
+      throw await parseApiError(res, 'Sign in failed.');
     }
     const data = (await res.json()) as { user: AuthenticatedUserDTO };
     setUser(data.user);
@@ -67,7 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify(input),
     });
     if (!res.ok) {
-      throw new Error(await parseApiError(res, 'Registration failed.'));
+      throw await parseApiError(res, 'Registration failed.');
     }
     const data = (await res.json()) as { user: AuthenticatedUserDTO };
     setUser(data.user);

@@ -31,7 +31,6 @@ describe('RouteGuards & Open-Redirect Protection', () => {
     render(
       <MemoryRouter
         initialEntries={['/profile']}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <AuthProvider>
           <Routes>
@@ -66,7 +65,6 @@ describe('RouteGuards & Open-Redirect Protection', () => {
     const { unmount } = render(
       <MemoryRouter
         initialEntries={['/admin']}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <AuthProvider>
           <RoleGuard allowedRoles={['editor', 'admin']}>
@@ -93,7 +91,6 @@ describe('RouteGuards & Open-Redirect Protection', () => {
     render(
       <MemoryRouter
         initialEntries={['/admin']}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <AuthProvider>
           <RoleGuard allowedRoles={['editor', 'admin']}>

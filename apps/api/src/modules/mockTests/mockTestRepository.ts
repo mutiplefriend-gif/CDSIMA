@@ -4,6 +4,9 @@ import {
   evaluateTestAttempt,
   type ActiveAttemptDTO,
   type ActiveAttemptQuestionDTO,
+  type AdminCreateMockTestInput,
+  type AdminMockTestItemDTO,
+  type AdminUpdateMockTestInput,
   type AttemptAnswerStateDTO,
   type AttemptHistoryItemDTO,
   type AttemptStatus,
@@ -51,6 +54,25 @@ export interface MockTestRepository {
   getAttemptResult(userId: string, attemptId: string): Promise<MockTestResultDTO | null>;
   getAttemptReview(userId: string, attemptId: string): Promise<MockTestReviewItemDTO[] | null>;
   listAttemptHistory(userId: string, limit: number): Promise<AttemptHistoryItemDTO[]>;
+  listAdminTests?(): Promise<AdminMockTestItemDTO[]>;
+  createAdminTest?(
+    input: AdminCreateMockTestInput,
+  ): Promise<{ test: AdminMockTestItemDTO } | { conflict: 'INVALID_QUESTIONS' | 'UNPUBLISHED_QUESTIONS' }>;
+  updateAdminTest?(
+    id: string,
+    input: AdminUpdateMockTestInput,
+  ): Promise<
+    | { test: AdminMockTestItemDTO }
+    | {
+        conflict:
+          | 'NOT_FOUND'
+          | 'EMPTY_PUBLISH'
+          | 'MISSING_SOURCE'
+          | 'INVALID_QUESTIONS'
+          | 'UNPUBLISHED_QUESTIONS';
+      }
+  >;
+  deleteAdminTest?(id: string): Promise<boolean>;
 }
 
 const SORT_MAP: Record<MockTestSortOption, Record<string, SortOrder>> = {
@@ -234,6 +256,17 @@ export class MongoMockTestRepository implements MockTestRepository {
 
   async startOrResumeAttempt(userId: string, testId: string): Promise<ActiveAttemptDTO | null> {
     try {
+      const preExisting = await TestAttemptModel.findOne({
+        userId,
+        testId,
+        status: 'in_progress',
+      })
+        .lean()
+        .exec();
+      if (preExisting && preExisting.expiresAt.getTime() <= Date.now()) {
+        await this.submitAttempt(userId, preExisting._id, 'timeout');
+      }
+
       const attemptId = await withMongoTransaction(async (session) => {
         const test = await TestModel.findOne({ _id: testId, isPublished: true })
           .session(session)
@@ -517,6 +550,24 @@ export class MongoMockTestRepository implements MockTestRepository {
         }),
       );
 
+      const topicBreakdown = buildPerformanceBreakdown(
+        evalInputs.map((item) => {
+          const scored = outcomeMap.get(item.questionId)!;
+          const q = qMap.get(item.questionId);
+          const topicLabel = q?.topicName?.trim() || item.subjectName;
+          return {
+            key: `${item.subjectSlug}:${topicLabel.toLowerCase().replace(/\s+/g, '-')}`,
+            label: topicLabel,
+            marks: item.marks,
+            outcome: scored.outcome,
+            marksAwarded: scored.marksAwarded,
+          };
+        }),
+      );
+      const weakTopics = topicBreakdown
+        .filter((t) => t.attemptedCount > 0 && t.accuracyPct < 60)
+        .sort((a, b) => a.accuracyPct - b.accuracyPct);
+
       await TestAttemptModel.updateOne(
         { _id: attemptId, userId, status: 'in_progress' },
         {
@@ -544,7 +595,12 @@ export class MongoMockTestRepository implements MockTestRepository {
             maxScore: scoreSummary.maxScore,
             accuracyPct: scoreSummary.accuracyPct,
             avgSecondsPerQuestion: scoreSummary.avgSecondsPerQuestion,
-            subjectBreakdown: { subjects: subjectBreakdown, sections: sectionBreakdown },
+            subjectBreakdown: {
+              subjects: subjectBreakdown,
+              sections: sectionBreakdown,
+              topics: topicBreakdown,
+              weakTopics,
+            },
             evaluatedAt: now,
           },
         ],
@@ -576,6 +632,8 @@ export class MongoMockTestRepository implements MockTestRepository {
           avgSecondsPerQuestion: scoreSummary.avgSecondsPerQuestion,
           subjectBreakdown,
           sectionBreakdown,
+          topicBreakdown,
+          weakTopics,
         } satisfies MockTestResultDTO,
       };
     });
@@ -599,7 +657,15 @@ export class MongoMockTestRepository implements MockTestRepository {
     const breakdown = res.subjectBreakdown as {
       subjects?: SubjectPerformanceDTO[];
       sections?: SubjectPerformanceDTO[];
+      topics?: SubjectPerformanceDTO[];
+      weakTopics?: SubjectPerformanceDTO[];
     };
+    const topicBreakdown = breakdown?.topics ?? [];
+    const weakTopics =
+      breakdown?.weakTopics ??
+      topicBreakdown
+        .filter((t) => t.attemptedCount > 0 && t.accuracyPct < 60)
+        .sort((a, b) => a.accuracyPct - b.accuracyPct);
     return {
       attemptId: res._id,
       testId: res.testId,
@@ -620,6 +686,8 @@ export class MongoMockTestRepository implements MockTestRepository {
       avgSecondsPerQuestion: res.avgSecondsPerQuestion,
       subjectBreakdown: breakdown?.subjects ?? [],
       sectionBreakdown: breakdown?.sections ?? [],
+      topicBreakdown,
+      weakTopics,
     };
   }
 
@@ -706,6 +774,190 @@ export class MongoMockTestRepository implements MockTestRepository {
         maxScore: t?.totalMarks ?? 0,
         accuracyPct: r ? r.accuracyPct : null,
       };
+    });
+  }
+
+  private mapAdminTest(r: TestDoc): AdminMockTestItemDTO {
+    return {
+      id: r._id,
+      slug: r.slug,
+      title: r.title,
+      description: r.description,
+      instructions: r.instructions ?? '',
+      category: r.category as MockTestSummaryDTO['category'],
+      academyTarget: r.academyTarget as MockTestSummaryDTO['academyTarget'],
+      durationSeconds: r.durationSeconds,
+      totalMarks: r.totalMarks,
+      negativeMarkingFactor: r.negativeMarkingFactor,
+      totalQuestions: r.totalQuestions,
+      isOfficialProvenance: r.isOfficialProvenance,
+      sourceReference: r.sourceReference,
+      sections: mapSections(r),
+      questionIds: (r.testQuestions ?? []).map((tq) => tq.questionId),
+      isPublished: r.isPublished,
+    };
+  }
+
+  async listAdminTests(): Promise<AdminMockTestItemDTO[]> {
+    const docs = await TestModel.find({}).sort({ createdAt: -1 }).lean().exec();
+    return docs.map((d) => this.mapAdminTest(d));
+  }
+
+  async createAdminTest(
+    input: AdminCreateMockTestInput,
+  ): Promise<{ test: AdminMockTestItemDTO } | { conflict: 'INVALID_QUESTIONS' | 'UNPUBLISHED_QUESTIONS' }> {
+    const uniqueIds = Array.from(new Set(input.questionIds));
+    const qDocs = uniqueIds.length
+      ? await QuestionModel.find({ _id: { $in: uniqueIds } })
+          .select('_id marks isPublished')
+          .lean()
+          .exec()
+      : [];
+    if (qDocs.length !== uniqueIds.length) {
+      return { conflict: 'INVALID_QUESTIONS' };
+    }
+    if (input.isPublished && qDocs.some((q) => !q.isPublished)) {
+      return { conflict: 'UNPUBLISHED_QUESTIONS' };
+    }
+    const qMarks = new Map(qDocs.map((q) => [q._id, q.marks]));
+    const totalMarks = round2(uniqueIds.reduce((sum, id) => sum + (qMarks.get(id) ?? 1), 0));
+    const slugBase = input.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 80);
+    const slug = `${slugBase}-${crypto.randomBytes(3).toString('hex')}`;
+
+    const created = await TestModel.create({
+      _id: crypto.randomUUID(),
+      slug,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      instructions: input.instructions.trim(),
+      category: input.category,
+      academyTarget: input.academyTarget,
+      subjectId: null,
+      durationSeconds: input.durationSeconds,
+      totalMarks,
+      negativeMarkingFactor: input.negativeMarkingFactor,
+      totalQuestions: uniqueIds.length,
+      isOfficialProvenance: input.isOfficialProvenance,
+      sourceReference: input.sourceReference?.trim() || null,
+      sections: [],
+      testQuestions: uniqueIds.map((qid, idx) => ({
+        questionId: qid,
+        questionOrder: idx + 1,
+        sectionId: null,
+        marksOverride: null,
+      })),
+      isPublished: input.isPublished,
+    });
+    return { test: this.mapAdminTest(created.toObject()) };
+  }
+
+  async updateAdminTest(
+    id: string,
+    input: AdminUpdateMockTestInput,
+  ): Promise<
+    | { test: AdminMockTestItemDTO }
+    | {
+        conflict:
+          | 'NOT_FOUND'
+          | 'EMPTY_PUBLISH'
+          | 'MISSING_SOURCE'
+          | 'INVALID_QUESTIONS'
+          | 'UNPUBLISHED_QUESTIONS';
+      }
+  > {
+    const existing = await TestModel.findById(id).lean().exec();
+    if (!existing) return { conflict: 'NOT_FOUND' };
+
+    const nextIds = input.questionIds
+      ? Array.from(new Set(input.questionIds))
+      : (existing.testQuestions ?? []).map((tq) => tq.questionId);
+    const nextIsPublished = input.isPublished ?? existing.isPublished;
+    const nextIsOfficial = input.isOfficialProvenance ?? existing.isOfficialProvenance;
+    const nextSourceRef =
+      input.sourceReference !== undefined ? input.sourceReference : existing.sourceReference;
+
+    if (nextIsPublished && nextIds.length === 0) return { conflict: 'EMPTY_PUBLISH' };
+    if (nextIsPublished && nextIsOfficial && (!nextSourceRef || nextSourceRef.trim().length < 5)) {
+      return { conflict: 'MISSING_SOURCE' };
+    }
+
+    const updates: Record<string, unknown> = {};
+    if (input.title !== undefined) updates.title = input.title.trim();
+    if (input.description !== undefined) updates.description = input.description.trim();
+    if (input.instructions !== undefined) updates.instructions = input.instructions.trim();
+    if (input.category !== undefined) updates.category = input.category;
+    if (input.academyTarget !== undefined) updates.academyTarget = input.academyTarget;
+    if (input.durationSeconds !== undefined) updates.durationSeconds = input.durationSeconds;
+    if (input.negativeMarkingFactor !== undefined) {
+      updates.negativeMarkingFactor = input.negativeMarkingFactor;
+    }
+    if (input.isOfficialProvenance !== undefined) {
+      updates.isOfficialProvenance = input.isOfficialProvenance;
+    }
+    if (input.sourceReference !== undefined) {
+      updates.sourceReference = input.sourceReference?.trim() || null;
+    }
+    if (input.isPublished !== undefined) updates.isPublished = input.isPublished;
+
+    if (input.questionIds !== undefined) {
+      const qDocs = nextIds.length
+        ? await QuestionModel.find({ _id: { $in: nextIds } })
+            .select('_id marks isPublished')
+            .lean()
+            .exec()
+        : [];
+      if (qDocs.length !== nextIds.length) return { conflict: 'INVALID_QUESTIONS' };
+      if (nextIsPublished && qDocs.some((q) => !q.isPublished)) {
+        return { conflict: 'UNPUBLISHED_QUESTIONS' };
+      }
+      const qMarks = new Map(qDocs.map((q) => [q._id, q.marks]));
+      updates.totalQuestions = nextIds.length;
+      updates.totalMarks = round2(nextIds.reduce((sum, qid) => sum + (qMarks.get(qid) ?? 1), 0));
+      updates.testQuestions = nextIds.map((qid, idx) => ({
+        questionId: qid,
+        questionOrder: idx + 1,
+        sectionId: null,
+        marksOverride: null,
+      }));
+    } else if (nextIsPublished && nextIds.length > 0) {
+      const qDocs = await QuestionModel.find({ _id: { $in: nextIds } })
+        .select('_id isPublished')
+        .lean()
+        .exec();
+      if (qDocs.length !== nextIds.length) return { conflict: 'INVALID_QUESTIONS' };
+      if (qDocs.some((q) => !q.isPublished)) return { conflict: 'UNPUBLISHED_QUESTIONS' };
+    }
+
+    const updated = await TestModel.findByIdAndUpdate(
+      id,
+      { $set: updates },
+      { returnDocument: 'after' },
+    )
+      .lean()
+      .exec();
+    if (!updated) return { conflict: 'NOT_FOUND' };
+    return { test: this.mapAdminTest(updated) };
+  }
+
+  async deleteAdminTest(id: string): Promise<boolean> {
+    return withMongoTransaction(async (session) => {
+      const attempts = await TestAttemptModel.find({ testId: id })
+        .select('_id')
+        .session(session)
+        .lean()
+        .exec();
+      const attemptIds = attempts.map((a) => a._id);
+      if (attemptIds.length > 0) {
+        await TestAttemptAnswerModel.deleteMany({ attemptId: { $in: attemptIds } }, { session }).exec();
+        await TestResultModel.deleteMany({ _id: { $in: attemptIds } }, { session }).exec();
+        await TestAttemptModel.deleteMany({ _id: { $in: attemptIds } }, { session }).exec();
+      }
+      const res = await TestModel.deleteOne({ _id: id }, { session }).exec();
+      return (res.deletedCount ?? 0) > 0;
     });
   }
 }

@@ -486,7 +486,6 @@ export function SsbPage() {
       <Card padding="lg" className="border-t-4 border-t-olive-700">
         <div className="flex flex-wrap items-center gap-2 mb-2">
           <Badge tone="olive">SSB Academy</Badge>
-          <Badge tone="saffron">Phase 13</Badge>
           <Badge tone="neutral">Stage I: Screening, OIR &amp; PPDT</Badge>
           {user ? (
             <Badge tone="navy">

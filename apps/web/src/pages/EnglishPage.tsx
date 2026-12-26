@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ENGLISH_BRANCHES,
@@ -8,6 +8,7 @@ import {
   type EnglishBranchId,
 } from '@cdsima/shared';
 import { AlertTriangle, BookOpen, CheckCircle2, Clock } from 'lucide-react';
+import { useAuth } from '../features/auth/AuthContext.js';
 import {
   AUTHORED_ENGLISH_CHAPTERS,
   findAuthoredEnglishChapter,
@@ -16,6 +17,11 @@ import {
 import { EnglishChapterView } from '../features/english/EnglishChapterView.js';
 import { EnglishTestRunner } from '../features/english/EnglishTestRunner.js';
 import { VocabTrainer } from '../features/english/VocabTrainer.js';
+import {
+  fetchStudyProgress,
+  migrateStudySubject,
+  updateStudyChapter,
+} from '../features/study/studyApi.js';
 import { Alert, Badge, Button, Card, CardHeader } from '../components/ui/index.js';
 
 const REVISED_KEY = 'cdsima_english_revised_v1';
@@ -30,41 +36,120 @@ function loadJson<T>(key: string, fallback: T): T {
   }
 }
 
+function saveJson(key: string, value: unknown) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+function clearGuestKeys() {
+  try {
+    window.localStorage.removeItem(REVISED_KEY);
+    window.localStorage.removeItem(SCORES_KEY);
+  } catch {
+    // Ignore storage error
+  }
+}
+
 export function EnglishPage() {
   const { section } = useParams<{ section?: string }>();
+  const { user } = useAuth();
+  const userId = user?.id;
+  const isAuthenticated = Boolean(userId);
   const [revisedMap, setRevisedMap] = useState<Record<string, boolean>>(() =>
-    loadJson(REVISED_KEY, {}),
+    isAuthenticated ? {} : loadJson(REVISED_KEY, {}),
   );
   const [scoresMap, setScoresMap] = useState<Record<string, number>>(() =>
-    loadJson(SCORES_KEY, {}),
+    isAuthenticated ? {} : loadJson(SCORES_KEY, {}),
   );
   const [activeFilter, setActiveFilter] = useState<EnglishBranchId | 'all'>('all');
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const loadServerProgress = useCallback(async () => {
+    if (!isAuthenticated || !userId) {
+      setRevisedMap(loadJson(REVISED_KEY, {}));
+      setScoresMap(loadJson(SCORES_KEY, {}));
+      setSyncStatus('idle');
+      setSyncError(null);
+      return;
+    }
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const guestRev = loadJson<Record<string, boolean>>(REVISED_KEY, {});
+      const guestScores = loadJson<Record<string, number>>(SCORES_KEY, {});
+      const slugs = new Set([...Object.keys(guestRev), ...Object.keys(guestScores)]);
+      const chapters = [...slugs]
+        .filter((slug) => Boolean(guestRev[slug]) || typeof guestScores[slug] === 'number')
+        .map((chapterSlug) => ({
+          chapterSlug,
+          isRevised: Boolean(guestRev[chapterSlug]),
+          lastAccuracyPct: typeof guestScores[chapterSlug] === 'number' ? guestScores[chapterSlug] : null,
+        }));
+      if (chapters.length > 0) {
+        await migrateStudySubject('english', { chapters, weakBranches: [], vocabItems: [] });
+        clearGuestKeys();
+      }
+
+      const data = await fetchStudyProgress('english');
+      const nextRev: Record<string, boolean> = {};
+      const nextScores: Record<string, number> = {};
+      for (const ch of data.chapters) {
+        if (ch.isRevised) nextRev[ch.chapterSlug] = true;
+        if (ch.lastAccuracyPct !== null) nextScores[ch.chapterSlug] = ch.lastAccuracyPct;
+      }
+      setRevisedMap(nextRev);
+      setScoresMap(nextScores);
+      setSyncStatus('synced');
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Unable to sync English progress.');
+    }
+  }, [isAuthenticated, userId]);
+
+  useEffect(() => {
+    void loadServerProgress();
+  }, [loadServerProgress]);
 
   const stats = useMemo(() => getEnglishInventoryStats(), []);
   const mixedQuestions = useMemo(() => getMixedTopicEnglishTest(), []);
 
   function toggleRevised(slug: string) {
+    const nextVal = !revisedMap[slug];
     setRevisedMap((prev) => {
-      const next = { ...prev, [slug]: !prev[slug] };
-      try {
-        window.localStorage.setItem(REVISED_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage error
+      const next = { ...prev, [slug]: nextVal };
+      if (!isAuthenticated) {
+        saveJson(REVISED_KEY, next);
       }
       return next;
     });
+    if (isAuthenticated) {
+      setSyncError(null);
+      void updateStudyChapter('english', slug, { isRevised: nextVal }).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to save English progress.');
+      });
+    }
   }
 
   function recordTestScore(slug: string, summary: AttemptScoreSummary) {
     setScoresMap((prev) => {
       const next = { ...prev, [slug]: summary.accuracyPct };
-      try {
-        window.localStorage.setItem(SCORES_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage error
+      if (!isAuthenticated) {
+        saveJson(SCORES_KEY, next);
       }
       return next;
     });
+    if (isAuthenticated) {
+      setSyncError(null);
+      void updateStudyChapter('english', slug, { lastAccuracyPct: summary.accuracyPct }).catch(
+        (err) => {
+          setSyncError(err instanceof Error ? err.message : 'Failed to save English test score.');
+        },
+      );
+    }
   }
 
   if (section) {
@@ -180,9 +265,23 @@ export function EnglishPage() {
             {stats.authoredChapters} / {stats.totalChapters} Chapters Authored
           </Badge>
           <Badge tone="neutral">
-            Revised: {revisedCount} / {stats.authoredChapters} (local)
+            Revised: {revisedCount} / {stats.authoredChapters}
           </Badge>
+          {syncStatus === 'synced' ? <Badge tone="olive">Account Synced</Badge> : null}
+          {syncStatus === 'syncing' ? <Badge tone="neutral">Syncing…</Badge> : null}
         </div>
+        {syncError ? (
+          <Alert tone="error" title="Sync Notice" className="mb-3">
+            {syncError}{' '}
+            <button
+              type="button"
+              className="underline font-semibold"
+              onClick={() => void loadServerProgress()}
+            >
+              Retry sync
+            </button>
+          </Alert>
+        ) : null}
         <h1 className="text-2xl sm:text-3xl font-bold text-navy-900">
           CDS English Academy
         </h1>

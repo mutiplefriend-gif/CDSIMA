@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GK_CHAPTER_INVENTORY } from '@cdsima/shared';
+import { AuthProvider } from '../features/auth/AuthContext.js';
 import {
   AUTHORED_GK_CHAPTERS,
   getAllGkQuestions,
@@ -10,16 +11,17 @@ import {
 } from '../features/gk/chapters/index.js';
 import { GkPage } from './GkPage.js';
 
-const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 function renderGkAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]} future={ROUTER_FUTURE}>
-      <Routes>
-        <Route path="/gk" element={<GkPage />} />
-        <Route path="/gk/:section" element={<GkPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <AuthProvider>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/gk" element={<GkPage />} />
+          <Route path="/gk/:section" element={<GkPage />} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>,
   );
 }
 

@@ -30,6 +30,12 @@ import type { PlatformRepository } from './modules/platform/platformRepository.j
 import { createPlatformRouter } from './modules/platform/platformRoutes.js';
 import { createAiRouter } from './modules/ai/aiRoutes.js';
 import { createSearchRouter } from './modules/search/searchRoutes.js';
+import type { CurrentAffairsRepository } from './modules/currentAffairs/currentAffairsRepository.js';
+import { createCurrentAffairsRouter } from './modules/currentAffairs/currentAffairsRoutes.js';
+import type { DefenceRepository } from './modules/defence/defenceRepository.js';
+import { createDefenceRouter } from './modules/defence/defenceRoutes.js';
+import type { StudyRepository } from './modules/study/studyRepository.js';
+import { createStudyRouter } from './modules/study/studyRoutes.js';
 
 export interface AppDependencies {
   webOrigin: string;
@@ -51,12 +57,18 @@ export interface AppDependencies {
   gtoRepo?: SsbGtoRepository;
   interviewRepo?: SsbInterviewRepository;
   platformRepo?: PlatformRepository;
+  caRepo?: CurrentAffairsRepository;
+  defenceRepo?: DefenceRepository;
+  studyRepo?: StudyRepository;
 }
 
 export function createApp(deps: AppDependencies): Express {
   const app = express();
 
   app.disable('x-powered-by');
+  if (deps.isProduction) {
+    app.set('trust proxy', 1);
+  }
   app.use(helmet());
   app.use(
     cors({
@@ -79,6 +91,46 @@ export function createApp(deps: AppDependencies): Express {
 
   app.use(createCsrfOriginGuard(deps.webOrigin));
 
+  const isReadMethod = (method: string) =>
+    method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+
+  app.use(
+    '/api/health',
+    rateLimit({
+      windowMs: 60 * 1000,
+      max: 60,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: {
+        error: {
+          code: 'RATE_LIMITED',
+          message: 'Too many health check requests. Please slow down.',
+          retryAfterSeconds: 60,
+        },
+      },
+    }),
+  );
+
+  // Separate read vs write buckets so normal navigation across 33 routes never hits 429
+  // while write floods and abusive traffic remain strictly throttled.
+  app.use(
+    '/api',
+    rateLimit({
+      windowMs: 60 * 1000,
+      max: 300,
+      standardHeaders: true,
+      legacyHeaders: false,
+      skip: (req) => req.path === '/health' || !isReadMethod(req.method),
+      message: {
+        error: {
+          code: 'RATE_LIMITED',
+          message: 'Too many requests. Please slow down and try again shortly.',
+          retryAfterSeconds: 60,
+        },
+      },
+    }),
+  );
+
   app.use(
     '/api',
     rateLimit({
@@ -86,6 +138,14 @@ export function createApp(deps: AppDependencies): Express {
       max: 120,
       standardHeaders: true,
       legacyHeaders: false,
+      skip: (req) => req.path === '/health' || isReadMethod(req.method),
+      message: {
+        error: {
+          code: 'RATE_LIMITED',
+          message: 'Too many write requests. Please slow down and try again shortly.',
+          retryAfterSeconds: 60,
+        },
+      },
     }),
   );
 
@@ -218,6 +278,42 @@ export function createApp(deps: AppDependencies): Express {
         platformRepo: deps.platformRepo,
         checkDatabase: deps.checkDatabase,
         aiConfigured: deps.aiConfigured,
+        authRepo: deps.authRepo,
+        sessionStore: deps.sessionStore,
+        sessionSecret: deps.sessionSecret,
+      }),
+    );
+  }
+
+  if (deps.caRepo) {
+    app.use(
+      '/api/current-affairs',
+      createCurrentAffairsRouter({
+        caRepo: deps.caRepo,
+        authRepo: deps.authRepo,
+        sessionStore: deps.sessionStore,
+        sessionSecret: deps.sessionSecret,
+      }),
+    );
+  }
+
+  if (deps.defenceRepo) {
+    app.use(
+      '/api/defence',
+      createDefenceRouter({
+        defenceRepo: deps.defenceRepo,
+        authRepo: deps.authRepo,
+        sessionStore: deps.sessionStore,
+        sessionSecret: deps.sessionSecret,
+      }),
+    );
+  }
+
+  if (deps.studyRepo) {
+    app.use(
+      '/api/study',
+      createStudyRouter({
+        studyRepo: deps.studyRepo,
         authRepo: deps.authRepo,
         sessionStore: deps.sessionStore,
         sessionSecret: deps.sessionSecret,

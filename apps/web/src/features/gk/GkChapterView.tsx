@@ -316,7 +316,7 @@ export function GkChapterView({
         </Card>
 
         <Card>
-          <CardHeader title="Personal Notes (Saved Locally)" subtitle="Browser localStorage — offline study notes" />
+          <CardHeader title="Personal Notes" subtitle="Synced to your account when signed in; stored locally for guests" />
           <textarea
             aria-label="Personal chapter notes"
             rows={4}

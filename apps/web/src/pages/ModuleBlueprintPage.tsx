@@ -18,8 +18,7 @@ export function ModuleBlueprintPage({ item }: ModuleBlueprintPageProps) {
           <Badge tone={item.officialClassification === 'Official' ? 'olive' : 'neutral'}>
             {item.officialClassification}
           </Badge>
-          <Badge tone="saffron">Scheduled: {item.plannedPhase}</Badge>
-          <Badge tone="neutral">Status: Not Started</Badge>
+          <Badge tone="neutral">Preview</Badge>
         </div>
 
         <div className="flex items-start gap-3">
@@ -32,18 +31,17 @@ export function ModuleBlueprintPage({ item }: ModuleBlueprintPageProps) {
           </div>
         </div>
 
-        <Alert tone="info" title="Honest Content Status" className="mt-5">
-          This route is wired in the 29-item navigation shell with zero fabricated lessons,
-          questions, or progress figures. Syllabus prefix: <code>{item.syllabusPrefix}</code>.
-          Full verified content and interactive tooling are scheduled for{' '}
-          <strong>{item.plannedPhase}</strong> per <code>PROJECT_MASTER_PLAN.md</code>.
+        <Alert tone="info" title="Module Availability" className="mt-5">
+          This module outline is available for syllabus planning. No unverified lessons,
+          questions, or progress figures are displayed here. Reference code:{' '}
+          <code>{item.syllabusPrefix}</code>.
         </Alert>
       </Card>
 
       <Card>
         <CardHeader
-          title="Planned Sub-modules & Scope"
-          subtitle="Mapped directly to WEBSITE_SITEMAP.md and SYLLABUS_TRACEABILITY.md"
+          title="Sub-modules & Scope"
+          subtitle="Structured outline for CDS, SSB, and IMA preparation"
           action={<Layers className="h-5 w-5 text-slate-400" aria-hidden="true" />}
         />
         <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">

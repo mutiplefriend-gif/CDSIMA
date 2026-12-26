@@ -247,7 +247,13 @@ export type SubmitGtoAttemptInput = z.infer<typeof submitGtoAttemptSchema>;
 export const updateGtoReflectionSchema = z
   .object({
     reflectionNotes: z.string().max(2500).default(''),
-    selfEval: gtoSelfEvalSchema.default({}),
+    selfEval: gtoSelfEvalSchema.default({
+      clarity: false,
+      teamwork: false,
+      safetyAwareness: false,
+      timeManagement: false,
+      practicalApproach: false,
+    }),
   })
   .strict();
 export type UpdateGtoReflectionInput = z.infer<typeof updateGtoReflectionSchema>;

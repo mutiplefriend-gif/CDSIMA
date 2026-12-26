@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  adminCreateQuestionSchema,
   evaluateQuestionAnswer,
   questionFilterSchema,
   submitQuestionAttemptSchema,
@@ -74,5 +75,65 @@ describe('questionSchemas', () => {
         negativeMarks: 0.3333,
       }),
     ).toEqual({ isCorrect: null, marksAwarded: 0 });
+  });
+
+  it('prevents publishing unverified official UPSC PYQs and validates complete PYQ metadata', () => {
+    const baseOptions = [
+      { label: 'A', text: 'Option A' },
+      { label: 'B', text: 'Option B' },
+      { label: 'C', text: 'Option C' },
+      { label: 'D', text: 'Option D' },
+    ];
+
+    // Unverified official_pyq cannot be published
+    expect(
+      adminCreateQuestionSchema.safeParse({
+        subjectSlug: 'gk',
+        topicSlug: 'indian-polity',
+        topicName: 'Indian Polity',
+        sourceType: 'official_pyq',
+        stemMarkdown: 'Sample verified question stem for testing.',
+        options: baseOptions,
+        correctOption: 'A',
+        explanationMarkdown: 'Detailed explanation text.',
+        verificationStatus: 'under_review',
+        isPublished: true,
+      }).success,
+    ).toBe(false);
+
+    // Verified official_pyq missing year/session/sourceReference cannot be published
+    expect(
+      adminCreateQuestionSchema.safeParse({
+        subjectSlug: 'gk',
+        topicSlug: 'indian-polity',
+        topicName: 'Indian Polity',
+        sourceType: 'official_pyq',
+        stemMarkdown: 'Sample verified question stem for testing.',
+        options: baseOptions,
+        correctOption: 'A',
+        explanationMarkdown: 'Detailed explanation text.',
+        verificationStatus: 'verified',
+        isPublished: true,
+      }).success,
+    ).toBe(false);
+
+    // Fully verified official_pyq with year, session, and sourceReference passes
+    expect(
+      adminCreateQuestionSchema.safeParse({
+        subjectSlug: 'gk',
+        topicSlug: 'indian-polity',
+        topicName: 'Indian Polity',
+        sourceType: 'official_pyq',
+        examYear: 2024,
+        examSession: 'I',
+        stemMarkdown: 'Sample verified question stem for testing.',
+        options: baseOptions,
+        correctOption: 'A',
+        explanationMarkdown: 'Detailed explanation text.',
+        verificationStatus: 'verified',
+        sourceReference: 'https://upsc.gov.in/examinations/previous-question-papers',
+        isPublished: true,
+      }).success,
+    ).toBe(true);
   });
 });

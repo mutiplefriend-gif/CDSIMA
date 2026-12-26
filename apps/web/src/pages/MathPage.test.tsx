@@ -1,19 +1,21 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { AuthProvider } from '../features/auth/AuthContext.js';
 import { AUTHORED_MATH_CHAPTERS } from '../features/math/chapters/index.js';
 import { MathPage } from './MathPage.js';
 
-const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 function renderMathAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]} future={ROUTER_FUTURE}>
-      <Routes>
-        <Route path="/mathematics" element={<MathPage />} />
-        <Route path="/mathematics/:section" element={<MathPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <AuthProvider>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/mathematics" element={<MathPage />} />
+          <Route path="/mathematics/:section" element={<MathPage />} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>,
   );
 }
 

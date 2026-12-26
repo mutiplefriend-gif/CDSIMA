@@ -1,4 +1,4 @@
-import { updateProfileSchema } from '@cdsima/shared';
+import { updateDocumentChecklistSchema, updateProfileSchema } from '@cdsima/shared';
 import { Router } from 'express';
 import { AppError } from '../../middleware/errorHandler.js';
 import type { AuthRepository } from '../auth/authRepository.js';
@@ -69,6 +69,38 @@ export function createUsersRouter(deps: UsersRouterDeps): Router {
         return;
       }
       res.status(200).json({ profile: updated });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put('/profile/document-checklist', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const parsed = updateDocumentChecklistSchema.safeParse(req.body);
+      if (!parsed.success) {
+        next(
+          new AppError(
+            400,
+            'VALIDATION_ERROR',
+            'Invalid document checklist payload.',
+            parsed.error.issues.map((issue) => ({
+              field: issue.path.join('.'),
+              message: issue.message,
+            })),
+          ),
+        );
+        return;
+      }
+
+      const documentChecklist = await deps.profileRepo.updateDocumentChecklist(
+        req.user!.id,
+        parsed.data,
+      );
+      if (!documentChecklist) {
+        next(new AppError(404, 'PROFILE_NOT_FOUND', 'Profile not found.'));
+        return;
+      }
+      res.status(200).json({ documentChecklist });
     } catch (err) {
       next(err);
     }

@@ -1,4 +1,6 @@
 import {
+  adminCreateMockTestSchema,
+  adminUpdateMockTestSchema,
   mockTestFilterSchema,
   saveAttemptAnswerSchema,
   submitAttemptSchema,
@@ -6,7 +8,11 @@ import {
 import { Router } from 'express';
 import { AppError } from '../../middleware/errorHandler.js';
 import type { AuthRepository } from '../auth/authRepository.js';
-import { createRequireAuth, type AuthenticatedRequest } from '../auth/authMiddleware.js';
+import {
+  createRequireAuth,
+  requireRole,
+  type AuthenticatedRequest,
+} from '../auth/authMiddleware.js';
 import { extractSessionIdFromRequest, type SessionStore } from '../auth/session.js';
 import type { MockTestRepository } from './mockTestRepository.js';
 
@@ -28,9 +34,9 @@ function extractSingleParam(raw: string | string[] | undefined, name: string): s
   return trimmed;
 }
 
-function formatIssues(issues: Array<{ path: (string | number)[]; message: string }>) {
+function formatIssues(issues: Array<{ path: readonly PropertyKey[]; message: string }>) {
   return issues.map((issue) => ({
-    field: issue.path.join('.'),
+    field: issue.path.map(String).join('.'),
     message: issue.message,
   }));
 }
@@ -82,6 +88,154 @@ export function createMockTestsRouter(deps: MockTestsRouterDeps): Router {
 
   // Personal attempt routes MUST be registered before /:id
   if (requireAuth) {
+    router.get(
+      '/admin/list',
+      requireAuth,
+      requireRole('editor', 'admin'),
+      async (_req, res, next) => {
+        try {
+          if (!deps.mockTestRepo.listAdminTests) {
+            next(new AppError(501, 'NOT_IMPLEMENTED', 'Admin mock test listing unavailable.'));
+            return;
+          }
+          const items = await deps.mockTestRepo.listAdminTests();
+          res.status(200).json({ items });
+        } catch (err) {
+          next(err);
+        }
+      },
+    );
+
+    router.post(
+      '/admin',
+      requireAuth,
+      requireRole('editor', 'admin'),
+      async (req, res, next) => {
+        try {
+          if (!deps.mockTestRepo.createAdminTest) {
+            next(new AppError(501, 'NOT_IMPLEMENTED', 'Admin mock test creation unavailable.'));
+            return;
+          }
+          const parsed = adminCreateMockTestSchema.safeParse(req.body);
+          if (!parsed.success) {
+            next(
+              new AppError(
+                400,
+                'VALIDATION_ERROR',
+                'Invalid mock test payload.',
+                formatIssues(parsed.error.issues),
+              ),
+            );
+            return;
+          }
+          const result = await deps.mockTestRepo.createAdminTest(parsed.data);
+          if ('conflict' in result) {
+            if (result.conflict === 'UNPUBLISHED_QUESTIONS') {
+              next(
+                new AppError(
+                  400,
+                  'UNPUBLISHED_QUESTIONS',
+                  'Cannot publish a mock test containing unpublished draft questions.',
+                ),
+              );
+              return;
+            }
+            next(new AppError(400, 'INVALID_QUESTIONS', 'One or more questionIds do not exist.'));
+            return;
+          }
+          res.status(201).json(result);
+        } catch (err) {
+          next(err);
+        }
+      },
+    );
+
+    router.patch(
+      '/admin/:id',
+      requireAuth,
+      requireRole('editor', 'admin'),
+      async (req, res, next) => {
+        try {
+          if (!deps.mockTestRepo.updateAdminTest) {
+            next(new AppError(501, 'NOT_IMPLEMENTED', 'Admin mock test update unavailable.'));
+            return;
+          }
+          const id = extractSingleParam(req.params.id, 'id');
+          const parsed = adminUpdateMockTestSchema.safeParse(req.body);
+          if (!parsed.success) {
+            next(
+              new AppError(
+                400,
+                'VALIDATION_ERROR',
+                'Invalid mock test update payload.',
+                formatIssues(parsed.error.issues),
+              ),
+            );
+            return;
+          }
+          const result = await deps.mockTestRepo.updateAdminTest(id, parsed.data);
+          if ('conflict' in result) {
+            if (result.conflict === 'NOT_FOUND') {
+              next(new AppError(404, 'TEST_NOT_FOUND', 'Mock test not found.'));
+              return;
+            }
+            if (result.conflict === 'EMPTY_PUBLISH') {
+              next(new AppError(400, 'EMPTY_PUBLISH', 'Cannot publish an empty mock test.'));
+              return;
+            }
+            if (result.conflict === 'MISSING_SOURCE') {
+              next(
+                new AppError(
+                  400,
+                  'MISSING_SOURCE',
+                  'Official-provenance mock tests require a verified sourceReference.',
+                ),
+              );
+              return;
+            }
+            if (result.conflict === 'UNPUBLISHED_QUESTIONS') {
+              next(
+                new AppError(
+                  400,
+                  'UNPUBLISHED_QUESTIONS',
+                  'Cannot publish a mock test containing unpublished draft questions.',
+                ),
+              );
+              return;
+            }
+            next(new AppError(400, 'INVALID_QUESTIONS', 'One or more questionIds do not exist.'));
+            return;
+          }
+          res.status(200).json(result);
+        } catch (err) {
+          next(err);
+        }
+      },
+    );
+
+    router.delete(
+      '/admin/:id',
+      requireAuth,
+      requireRole('admin'),
+      async (req, res, next) => {
+        try {
+          if (!deps.mockTestRepo.deleteAdminTest) {
+            next(new AppError(501, 'NOT_IMPLEMENTED', 'Admin mock test deletion unavailable.'));
+            return;
+          }
+          const id = extractSingleParam(req.params.id, 'id');
+          const deleted = await deps.mockTestRepo.deleteAdminTest(id);
+          if (!deleted) {
+            next(new AppError(404, 'TEST_NOT_FOUND', 'Mock test not found.'));
+            return;
+          }
+          res.status(200).json({ deleted: true, id });
+        } catch (err) {
+          next(err);
+        }
+      },
+    );
+
     router.get('/attempts/me', requireAuth, async (req: AuthenticatedRequest, res, next) => {
       try {
         const rawLimit = Number(req.query.limit ?? 20);

@@ -2,19 +2,21 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ENGLISH_CHAPTER_INVENTORY } from '@cdsima/shared';
+import { AuthProvider } from '../features/auth/AuthContext.js';
 import { AUTHORED_ENGLISH_CHAPTERS } from '../features/english/chapters/index.js';
 import { EnglishPage } from './EnglishPage.js';
 
-const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 function renderEnglishAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]} future={ROUTER_FUTURE}>
-      <Routes>
-        <Route path="/english" element={<EnglishPage />} />
-        <Route path="/english/:section" element={<EnglishPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <AuthProvider>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/english" element={<EnglishPage />} />
+          <Route path="/english/:section" element={<EnglishPage />} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>,
   );
 }
 

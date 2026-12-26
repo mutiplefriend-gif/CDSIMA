@@ -5,7 +5,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { LazyRoute, RouteErrorBoundary, RouteLoadingFallback } from './RouteBoundary.js';
 
-const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 describe('Phase 10B — Route-Level Code Splitting & Error Boundary', () => {
   it('renders accessible loading fallback with status role and live region', () => {
@@ -28,7 +27,7 @@ describe('Phase 10B — Route-Level Code Splitting & Error Boundary', () => {
     }
 
     render(
-      <MemoryRouter future={ROUTER_FUTURE}>
+      <MemoryRouter>
         <RouteErrorBoundary label="GK Academy">
           <FlakyChild />
         </RouteErrorBoundary>
@@ -47,7 +46,7 @@ describe('Phase 10B — Route-Level Code Splitting & Error Boundary', () => {
 
   it('wraps lazy content inside LazyRoute cleanly', () => {
     render(
-      <MemoryRouter future={ROUTER_FUTURE}>
+      <MemoryRouter>
         <LazyRoute label="Defence Academy">
           <div>Ready Defence Content</div>
         </LazyRoute>

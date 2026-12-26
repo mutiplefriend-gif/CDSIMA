@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, BookOpen, Compass, ShieldCheck, Target } from 'lucide-react';
 import { MAIN_NAV_ITEMS } from '../config/navigation.js';
+import { fetchHealthCached } from '../features/study/studyApi.js';
 import { Alert, Badge, Button, Card, CardHeader } from '../components/ui/index.js';
 
 interface HealthStatus {
@@ -26,25 +27,10 @@ export function HomePage() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/health')
-      .then(async (res) => {
-        if (!active) return;
-        let data: { status?: string; db?: string } = {};
-        try {
-          data = (await res.json()) as { status?: string; db?: string };
-        } catch {
-          setHealth({ status: res.ok ? 'degraded' : 'unreachable' });
-          return;
-        }
-        setHealth({
-          status: res.ok && data.status === 'ok' ? 'ok' : 'degraded',
-          db: data.db,
-        });
-      })
-      .catch(() => {
-        if (!active) return;
-        setHealth({ status: 'unreachable' });
-      });
+    void fetchHealthCached().then((result) => {
+      if (!active) return;
+      setHealth(result);
+    });
     return () => {
       active = false;
     };
@@ -82,18 +68,17 @@ export function HomePage() {
 
           <div className="mt-6">
             {health.status === 'ok' ? (
-              <Alert tone="success" title="Backend Connected">
-                API server and MongoDB database are reachable.
+              <Alert tone="success" title="Service Operational">
+                All platform services and data storage are connected and ready.
               </Alert>
             ) : health.status === 'loading' ? (
-              <Alert tone="info" title="Checking Backend">
-                Probing <code>/api/health</code> connectivity...
+              <Alert tone="info" title="Checking Service Status">
+                Verifying platform connectivity...
               </Alert>
             ) : (
-              <Alert tone="warning" title="Live Database Unavailable">
-                Backend status: <strong>{health.status}</strong>
-                {health.db ? ` (DB: ${health.db})` : ''}. UI shell, routing, scoring, and auth API
-                contracts are verified locally; MongoDB is currently disconnected.
+              <Alert tone="warning" title="Service Temporarily Unavailable">
+                Some live features are currently offline (status: <strong>{health.status}</strong>).
+                You can continue browsing syllabus and educational modules while connectivity is restored.
               </Alert>
             )}
           </div>

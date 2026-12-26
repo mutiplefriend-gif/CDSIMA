@@ -20,7 +20,7 @@ export function DefenceTestRunner({
 }: {
   title: string;
   questions: readonly DefenceQuestionItem[];
-  onEvaluated?: (summary: AttemptScoreSummary) => void;
+  onEvaluated?: (summary: AttemptScoreSummary, selected: Record<string, QuestionOptionLabel | null>) => void;
 }) {
   const [selected, setSelected] = useState<Record<string, QuestionOptionLabel | null>>({});
   const [submitted, setSubmitted] = useState(false);
@@ -48,9 +48,9 @@ export function DefenceTestRunner({
   useEffect(() => {
     if (submitted && summary && !reportedRef.current) {
       reportedRef.current = true;
-      onEvaluatedRef.current?.(summary);
+      onEvaluatedRef.current?.(summary, selected);
     }
-  }, [submitted, summary]);
+  }, [submitted, summary, selected]);
 
   function reset() {
     reportedRef.current = false;
@@ -189,10 +189,14 @@ export function DefenceChapterView({
   onToggleRevised: (slug: string) => void;
   onToggleBookmark: (slug: string) => void;
   onSaveNote: (slug: string, text: string) => void;
-  onTestEvaluated: (slug: string, summary: AttemptScoreSummary) => void;
+  onTestEvaluated: (slug: string, summary: AttemptScoreSummary, selected?: Record<string, QuestionOptionLabel | null>) => void;
 }) {
   const [draftNote, setDraftNote] = useState(noteText);
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setDraftNote(noteText);
+  }, [noteText, chapter.slug]);
 
   return (
     <div className="space-y-6">
@@ -334,7 +338,7 @@ export function DefenceChapterView({
       <DefenceTestRunner
         title={`19. Chapter Test — ${chapter.title}`}
         questions={chapter.part19ChapterTest}
-        onEvaluated={(s) => onTestEvaluated(chapter.slug, s)}
+        onEvaluated={(s, sel) => onTestEvaluated(chapter.slug, s, sel)}
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -350,7 +354,7 @@ export function DefenceChapterView({
           </Link>
         </Card>
         <Card>
-          <CardHeader title="Personal Notes (Saved Locally)" />
+          <CardHeader title="Personal Notes" />
           <textarea
             aria-label="Personal defence chapter notes"
             rows={4}
@@ -363,7 +367,7 @@ export function DefenceChapterView({
             <Button type="button" variant="olive" size="sm" onClick={() => { onSaveNote(chapter.slug, draftNote); setSaved(true); }}>
               Save Note
             </Button>
-            {saved ? <span className="text-xs text-olive-800">Saved locally</span> : null}
+            {saved ? <span className="text-xs text-olive-800">Saved</span> : null}
           </div>
         </Card>
       </div>

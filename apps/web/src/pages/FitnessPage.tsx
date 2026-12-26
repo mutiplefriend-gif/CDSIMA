@@ -147,7 +147,6 @@ export function FitnessPage() {
     <div className="space-y-5">
       <Card padding="lg" className="border-t-4 border-t-olive-700">
         <div className="flex flex-wrap items-center gap-2 mb-2">
-          <Badge tone="olive">Phase 17</Badge>
           <Badge tone="navy">Physical Fitness</Badge>
           <Activity className="h-4 w-4 text-olive-700" aria-hidden="true" />
         </div>

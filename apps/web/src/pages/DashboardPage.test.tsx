@@ -4,7 +4,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DashboardPage } from './DashboardPage.js';
 
-const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 const EMPTY_SUMMARY: DashboardSummaryDTO = {
   generatedAt: '2026-12-22T17:30:00.000Z',
@@ -143,7 +142,7 @@ describe('DashboardPage', () => {
     );
 
     render(
-      <MemoryRouter future={ROUTER_FUTURE}>
+      <MemoryRouter>
         <DashboardPage />
       </MemoryRouter>,
     );
@@ -165,7 +164,7 @@ describe('DashboardPage', () => {
     );
 
     render(
-      <MemoryRouter future={ROUTER_FUTURE}>
+      <MemoryRouter>
         <DashboardPage />
       </MemoryRouter>,
     );
@@ -195,7 +194,7 @@ describe('DashboardPage', () => {
     );
 
     render(
-      <MemoryRouter future={ROUTER_FUTURE}>
+      <MemoryRouter>
         <DashboardPage />
       </MemoryRouter>,
     );

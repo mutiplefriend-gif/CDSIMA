@@ -116,7 +116,13 @@ export const updatePpdtAttemptSchema = z
     mainCharacterMood: z.string().trim().max(32).default(''),
     situationSummary: z.string().trim().max(500).default(''),
     storyText: z.string().max(4000).default(''),
-    selfEvalChecklist: ppdtChecklistSchema.default({}),
+    selfEvalChecklist: ppdtChecklistSchema.default({
+      clearCharacters: false,
+      realisticAction: false,
+      positiveOutcome: false,
+      noMemorizedCliché: false,
+      fitsTimeLimit: false,
+    }),
   })
   .strict();
 export type UpdatePpdtAttemptInput = z.infer<typeof updatePpdtAttemptSchema>;

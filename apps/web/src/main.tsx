@@ -11,7 +11,7 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <StrictMode>
-    <BrowserRouter basename="/CDSIMA" future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <BrowserRouter basename="/CDSIMA">
       <App />
     </BrowserRouter>
   </StrictMode>,

@@ -9,23 +9,27 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm run build -w @cdsima/shared && concurrently -n shared,api,web \"npm run dev -w @cdsima/shared\" \"npm run dev:api\" \"npm run dev:web\"",
-    "dev:api": "npm --workspace @cdsima/api run dev",
-    "dev:web": "npm --workspace @cdsima/web run dev",
+    "postinstall": "npm --workspace @cdsima/shared run build",
+    "dev": "npm run build -w @cdsima/shared && concurrently -n shared,api,web \"npm run dev -w @cdsima/shared\" \"npm --workspace @cdsima/api run dev\" \"npm --workspace @cdsima/web run dev\"",
+    "dev:api": "npm --workspace @cdsima/shared run build && npm --workspace @cdsima/api run dev",
+    "dev:web": "npm --workspace @cdsima/shared run build && npm --workspace @cdsima/web run dev",
     "build": "npm --workspace @cdsima/shared run build && npm --workspace @cdsima/api run build && npm --workspace @cdsima/web run build",
     "typecheck": "npm --workspace @cdsima/shared run build && npm --workspace @cdsima/shared run typecheck && npm --workspace @cdsima/api run typecheck && npm --workspace @cdsima/web run typecheck",
     "lint": "eslint . --max-warnings=0",
     "test": "npm --workspace @cdsima/shared run test && npm --workspace @cdsima/api run test && npm --workspace @cdsima/web run test",
     "test:integration": "npm --workspace @cdsima/api run test:integration",
+    "test:e2e": "node e2e/run.mjs",
     "test:coverage": "npm --workspace @cdsima/shared run test:coverage && npm --workspace @cdsima/api run test:coverage && npm --workspace @cdsima/web run test:coverage",
     "db:init-indexes": "npm --workspace @cdsima/api run db:init-indexes",
-    "db:seed-demo": "npm --workspace @cdsima/api run db:seed-demo"
+    "db:seed-demo": "npm --workspace @cdsima/api run db:seed-demo",
+    "db:seed-content": "npm --workspace @cdsima/api run db:seed-content"
   },
   "devDependencies": {
     "@eslint/js": "^9.15.0",
     "concurrently": "^10.1.0",
     "eslint": "^9.15.0",
     "globals": "^15.12.0",
+    "playwright-core": "1.66.1",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.15.0"
   },

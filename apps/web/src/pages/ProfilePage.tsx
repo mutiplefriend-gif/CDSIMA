@@ -2,9 +2,14 @@ import { useEffect, useState } from 'react';
 import type { AcademyTarget, UserProfileDTO } from '@cdsima/shared';
 import { CheckSquare, KeyRound, Square, User as UserIcon } from 'lucide-react';
 import { useAuth } from '../features/auth/AuthContext.js';
+import { updateDocumentChecklistApi } from '../features/study/studyApi.js';
 import { Alert, Badge, Button, Card, CardHeader, Input, ThemeSwitcher } from '../components/ui/index.js';
 
 const CHECKLIST_STORAGE_KEY = 'cdsima_doc_checklist_v1';
+
+function checklistKeyForUser(userId?: string): string {
+  return userId ? `${CHECKLIST_STORAGE_KEY}_${userId}` : CHECKLIST_STORAGE_KEY;
+}
 
 const CDS_DOCUMENTS = [
   { id: 'photo-id', label: 'Valid Photo ID (Aadhaar / Passport / Voter ID / DL)' },
@@ -16,13 +21,24 @@ const CDS_DOCUMENTS = [
   { id: 'ncc-cert', label: 'NCC / Sports / Extra-Curricular Certificates (if applicable)' },
 ] as const;
 
-function loadChecklist(): Record<string, boolean> {
+function loadLegacyChecklist(userId?: string): Record<string, boolean> {
   try {
-    const raw = window.localStorage.getItem(CHECKLIST_STORAGE_KEY);
+    const rawUser = userId ? window.localStorage.getItem(checklistKeyForUser(userId)) : null;
+    const rawGuest = window.localStorage.getItem(CHECKLIST_STORAGE_KEY);
+    const raw = rawUser ?? rawGuest;
     if (!raw) return {};
     return JSON.parse(raw) as Record<string, boolean>;
   } catch {
     return {};
+  }
+}
+
+function clearLegacyChecklist(userId?: string) {
+  try {
+    if (userId) window.localStorage.removeItem(checklistKeyForUser(userId));
+    window.localStorage.removeItem(CHECKLIST_STORAGE_KEY);
+  } catch {
+    // Ignore storage cleanup errors
   }
 }
 
@@ -47,7 +63,9 @@ export function ProfilePage() {
   const [pwError, setPwError] = useState<string | null>(null);
   const [updatingPw, setUpdatingPw] = useState(false);
 
-  const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>(() => loadChecklist());
+  const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>({});
+  const [checklistError, setChecklistError] = useState<string | null>(null);
+  const [checklistSynced, setChecklistSynced] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -67,6 +85,33 @@ export function ProfilePage() {
         setEducationLevel(data.profile.educationLevel ?? '');
         setTimezone(data.profile.timezone);
         setDailyStudyGoalMinutes(String(data.profile.dailyStudyGoalMinutes));
+
+        const serverChecklist =
+          data.profile.documentChecklist && typeof data.profile.documentChecklist === 'object'
+            ? data.profile.documentChecklist
+            : {};
+        const legacy = loadLegacyChecklist(user?.id);
+        const validIds = new Set<string>(CDS_DOCUMENTS.map((d) => d.id));
+        const filteredLegacy: Record<string, boolean> = {};
+        for (const [k, v] of Object.entries(legacy)) {
+          if (validIds.has(k) && !(k in serverChecklist)) {
+            filteredLegacy[k] = Boolean(v);
+          }
+        }
+        if (Object.keys(filteredLegacy).length > 0) {
+          try {
+            const migrated = await updateDocumentChecklistApi(filteredLegacy, 'merge_missing');
+            if (!active) return;
+            setCheckedDocs(migrated.documentChecklist);
+            clearLegacyChecklist(user?.id);
+            setChecklistSynced(true);
+            return;
+          } catch {
+            // Fall through to showing server checklist if migration fails
+          }
+        }
+        setCheckedDocs(serverChecklist);
+        setChecklistSynced(true);
       })
       .catch(() => {
         if (!active) return;
@@ -75,7 +120,7 @@ export function ProfilePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [user?.id]);
 
   async function handleProfileSave(e: React.FormEvent) {
     e.preventDefault();
@@ -159,15 +204,20 @@ export function ProfilePage() {
   }
 
   function toggleDocument(docId: string) {
-    setCheckedDocs((prev) => {
-      const next = { ...prev, [docId]: !prev[docId] };
-      try {
-        window.localStorage.setItem(CHECKLIST_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors gracefully
-      }
-      return next;
-    });
+    const nextVal = !checkedDocs[docId];
+    setChecklistError(null);
+    setCheckedDocs((prev) => ({ ...prev, [docId]: nextVal }));
+    void updateDocumentChecklistApi({ [docId]: nextVal }, 'replace')
+      .then((res) => {
+        setCheckedDocs(res.documentChecklist);
+        setChecklistSynced(true);
+      })
+      .catch((err) => {
+        setCheckedDocs((prev) => ({ ...prev, [docId]: !nextVal }));
+        setChecklistError(
+          err instanceof Error ? err.message : 'Unable to save checklist change to server.',
+        );
+      });
   }
 
   const readyCount = CDS_DOCUMENTS.filter((doc) => checkedDocs[doc.id]).length;
@@ -337,8 +387,13 @@ export function ProfilePage() {
           <Card padding="lg">
             <CardHeader
               title="CDS & SSB Document Checklist"
-              subtitle={`${readyCount} of ${CDS_DOCUMENTS.length} items checked (stored locally in browser)`}
+              subtitle={`${readyCount} of ${CDS_DOCUMENTS.length} items checked${checklistSynced ? ' • Synced to account' : ''}`}
             />
+            {checklistError ? (
+              <Alert tone="error" className="mb-3">
+                {checklistError}
+              </Alert>
+            ) : null}
             <ul className="space-y-2.5">
               {CDS_DOCUMENTS.map((doc) => {
                 const checked = Boolean(checkedDocs[doc.id]);

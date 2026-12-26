@@ -2,19 +2,21 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GK_CHAPTER_INVENTORY, DEFENCE_CHAPTER_INVENTORY } from '@cdsima/shared';
+import { AuthProvider } from '../features/auth/AuthContext.js';
 import { RICH_VERIFIED_CA_SEED } from '../features/currentAffairs/richCaData.js';
 import { CurrentAffairsPage } from './CurrentAffairsPage.js';
 
-const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 function renderCaAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]} future={ROUTER_FUTURE}>
-      <Routes>
-        <Route path="/current-affairs" element={<CurrentAffairsPage />} />
-        <Route path="/current-affairs/:section" element={<CurrentAffairsPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <AuthProvider>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/current-affairs" element={<CurrentAffairsPage />} />
+          <Route path="/current-affairs/:section" element={<CurrentAffairsPage />} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>,
   );
 }
 
@@ -86,7 +88,7 @@ describe('Phase 10 — Standalone Current Affairs Academy', () => {
     fireEvent.change(screen.getByLabelText('CA Source URL'), { target: { value: 'https://pib.gov.in/' } });
     fireEvent.click(screen.getByRole('button', { name: /Save Verified Entry/i }));
     expect(screen.getByRole('heading', { name: 'Verified PIB Defence Update' })).toBeInTheDocument();
-    expect(window.localStorage.getItem('cdsima_ca_academy_manual_v1')).toContain('Verified PIB Defence Update');
+    expect(window.localStorage.getItem('cdsima_ca_academy_manual_v1_guest')).toContain('Verified PIB Defence Update');
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete Verified PIB Defence Update' }));
     expect(screen.queryByRole('heading', { name: 'Verified PIB Defence Update' })).not.toBeInTheDocument();

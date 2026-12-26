@@ -37,6 +37,7 @@ export interface UserProfileDoc {
   educationLevel: string | null;
   timezone: string;
   dailyStudyGoalMinutes: number;
+  documentChecklist: Record<string, boolean>;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -50,6 +51,7 @@ const userProfileSchema = new Schema<UserProfileDoc>(
     educationLevel: { type: String, default: null, maxlength: 120 },
     timezone: { type: String, default: 'Asia/Kolkata', maxlength: 64 },
     dailyStudyGoalMinutes: { type: Number, default: 120, min: 15, max: 960 },
+    documentChecklist: { type: Schema.Types.Mixed, default: {} },
   },
   { collection: 'user_profiles', timestamps: true, versionKey: false },
 );
@@ -1701,6 +1703,423 @@ export const AdminContentAuditModel = getOrCreateModel<AdminContentAuditDoc>('Ad
 export const AiConversationModel = getOrCreateModel<AiConversationDoc>('AiConversation', aiConversationSchema);
 export const AiMessageModel = getOrCreateModel<AiMessageDoc>('AiMessage', aiMessageSchema);
 
+// =============================================================================
+// Current Affairs Entries, Bookmarks & Notes
+// =============================================================================
+export interface CurrentAffairsEntryDoc {
+  _id: string;
+  title: string;
+  eventDate: string;
+  publicationDate: string;
+  monthKey: string;
+  category: string;
+  summary: string;
+  examRelevance: string;
+  keyFacts: string[];
+  sourceName: string;
+  sourceUrl: string;
+  verificationStatus: 'verified' | 'needs_review' | 'developing' | 'archived';
+  lastVerifiedAt: Date | null;
+  isPublished: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const currentAffairsEntrySchema = new Schema<CurrentAffairsEntryDoc>(
+  {
+    _id: { type: String, default: newId },
+    title: { type: String, required: true, trim: true, maxlength: 240 },
+    eventDate: { type: String, required: true, index: true },
+    publicationDate: { type: String, required: true },
+    monthKey: { type: String, required: true, index: true },
+    category: { type: String, required: true, index: true },
+    summary: { type: String, required: true, maxlength: 3000 },
+    examRelevance: { type: String, required: true, maxlength: 1500 },
+    keyFacts: { type: [String], default: [] },
+    sourceName: { type: String, required: true, maxlength: 200 },
+    sourceUrl: { type: String, required: true, maxlength: 1000 },
+    verificationStatus: {
+      type: String,
+      enum: ['verified', 'needs_review', 'developing', 'archived'],
+      default: 'needs_review',
+      required: true,
+    },
+    lastVerifiedAt: { type: Date, default: null },
+    isPublished: { type: Boolean, default: false, required: true, index: true },
+  },
+  { collection: 'current_affairs_entries', timestamps: true, versionKey: false },
+);
+currentAffairsEntrySchema.index({ isPublished: 1, monthKey: -1, eventDate: -1 });
+currentAffairsEntrySchema.index({ isPublished: 1, category: 1, eventDate: -1 });
+currentAffairsEntrySchema.index({ title: 'text', summary: 'text' });
+
+export interface CurrentAffairsBookmarkDoc {
+  _id: string;
+  userId: string;
+  entryId: string;
+  createdAt: Date;
+}
+
+const currentAffairsBookmarkSchema = new Schema<CurrentAffairsBookmarkDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true, index: true },
+    entryId: { type: String, required: true, index: true },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { collection: 'current_affairs_bookmarks', versionKey: false },
+);
+currentAffairsBookmarkSchema.index({ userId: 1, entryId: 1 }, { unique: true });
+
+export interface CurrentAffairsNoteDoc {
+  _id: string;
+  userId: string;
+  entryId: string;
+  noteText: string;
+  updatedAt: Date;
+}
+
+const currentAffairsNoteSchema = new Schema<CurrentAffairsNoteDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true, index: true },
+    entryId: { type: String, required: true, index: true },
+    noteText: { type: String, required: true, maxlength: 4000 },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { collection: 'current_affairs_notes', versionKey: false },
+);
+currentAffairsNoteSchema.index({ userId: 1, entryId: 1 }, { unique: true });
+
+export const CurrentAffairsEntryModel = getOrCreateModel<CurrentAffairsEntryDoc>(
+  'CurrentAffairsEntry',
+  currentAffairsEntrySchema,
+);
+export const CurrentAffairsBookmarkModel = getOrCreateModel<CurrentAffairsBookmarkDoc>(
+  'CurrentAffairsBookmark',
+  currentAffairsBookmarkSchema,
+);
+export const CurrentAffairsNoteModel = getOrCreateModel<CurrentAffairsNoteDoc>(
+  'CurrentAffairsNote',
+  currentAffairsNoteSchema,
+);
+
+// =============================================================================
+// 11. Defence Academy Student Persistence
+// =============================================================================
+export interface DefenceChapterProgressDoc {
+  _id: string;
+  userId: string;
+  chapterSlug: string;
+  isRevised: boolean;
+  isBookmarked: boolean;
+  noteText: string | null;
+  bestAccuracyPct: number | null;
+  lastAccuracyPct: number | null;
+  attemptCount: number;
+  updatedAt: Date;
+}
+
+const defenceChapterProgressSchema = new Schema<DefenceChapterProgressDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true, index: true },
+    chapterSlug: { type: String, required: true, index: true },
+    isRevised: { type: Boolean, default: false },
+    isBookmarked: { type: Boolean, default: false },
+    noteText: { type: String, default: null, maxlength: 4000 },
+    bestAccuracyPct: { type: Number, default: null, min: 0, max: 100 },
+    lastAccuracyPct: { type: Number, default: null, min: 0, max: 100 },
+    attemptCount: { type: Number, default: 0, min: 0 },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { collection: 'defence_chapter_progress', versionKey: false },
+);
+defenceChapterProgressSchema.index({ userId: 1, chapterSlug: 1 }, { unique: true });
+
+export interface DefenceAttemptDoc {
+  _id: string;
+  userId: string;
+  chapterSlug: string;
+  totalQuestions: number;
+  attemptedCount: number;
+  correctCount: number;
+  incorrectCount: number;
+  unattemptedCount: number;
+  rawScore: number;
+  maxScore: number;
+  accuracyPct: number;
+  answers: Array<{
+    questionId: string;
+    selectedOption: 'A' | 'B' | 'C' | 'D' | null;
+    isCorrect: boolean | null;
+  }>;
+  submittedAt: Date;
+}
+
+const defenceAttemptSchema = new Schema<DefenceAttemptDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true, index: true },
+    chapterSlug: { type: String, required: true, index: true },
+    totalQuestions: { type: Number, required: true },
+    attemptedCount: { type: Number, required: true },
+    correctCount: { type: Number, required: true },
+    incorrectCount: { type: Number, required: true },
+    unattemptedCount: { type: Number, required: true },
+    rawScore: { type: Number, required: true },
+    maxScore: { type: Number, required: true },
+    accuracyPct: { type: Number, required: true, min: 0, max: 100 },
+    answers: {
+      type: [
+        new Schema(
+          {
+            questionId: { type: String, required: true },
+            selectedOption: { type: String, enum: ['A', 'B', 'C', 'D', null], default: null },
+            isCorrect: { type: Boolean, default: null },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
+    submittedAt: { type: Date, default: Date.now, index: true },
+  },
+  { collection: 'defence_attempts', versionKey: false },
+);
+defenceAttemptSchema.index({ userId: 1, chapterSlug: 1, submittedAt: -1 });
+
+export const DefenceChapterProgressModel = getOrCreateModel<DefenceChapterProgressDoc>(
+  'DefenceChapterProgress',
+  defenceChapterProgressSchema,
+);
+export const DefenceAttemptModel = getOrCreateModel<DefenceAttemptDoc>(
+  'DefenceAttempt',
+  defenceAttemptSchema,
+);
+
+// =============================================================================
+// 12. Subject Study Progress (Mathematics, English, GK) & Vocab Lab
+// =============================================================================
+export interface StudyChapterProgressDoc {
+  _id: string;
+  userId: string;
+  subject: 'mathematics' | 'english' | 'gk';
+  chapterSlug: string;
+  isRevised: boolean;
+  isBookmarked: boolean;
+  noteText: string | null;
+  lastAccuracyPct: number | null;
+  bestAccuracyPct: number | null;
+  attemptCount: number;
+  updatedAt: Date;
+}
+
+const studyChapterProgressSchema = new Schema<StudyChapterProgressDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true, index: true },
+    subject: { type: String, enum: ['mathematics', 'english', 'gk'], required: true, index: true },
+    chapterSlug: { type: String, required: true, maxlength: 120 },
+    isRevised: { type: Boolean, default: false },
+    isBookmarked: { type: Boolean, default: false },
+    noteText: { type: String, default: null, maxlength: 4000 },
+    lastAccuracyPct: { type: Number, default: null, min: 0, max: 100 },
+    bestAccuracyPct: { type: Number, default: null, min: 0, max: 100 },
+    attemptCount: { type: Number, default: 0, min: 0 },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { collection: 'study_chapter_progress', versionKey: false },
+);
+studyChapterProgressSchema.index({ userId: 1, subject: 1, chapterSlug: 1 }, { unique: true });
+
+export interface StudyWeakBranchDoc {
+  _id: string;
+  userId: string;
+  subject: 'mathematics' | 'english' | 'gk';
+  branchId: string;
+  updatedAt: Date;
+}
+
+const studyWeakBranchSchema = new Schema<StudyWeakBranchDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true, index: true },
+    subject: { type: String, enum: ['mathematics', 'english', 'gk'], required: true },
+    branchId: { type: String, required: true, maxlength: 80 },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { collection: 'study_weak_branches', versionKey: false },
+);
+studyWeakBranchSchema.index({ userId: 1, subject: 1, branchId: 1 }, { unique: true });
+
+export interface StudyVocabItemDoc {
+  _id: string;
+  userId: string;
+  entryId: string;
+  word: string;
+  partOfSpeech: string;
+  meaning: string;
+  hindiMeaning: string | null;
+  synonyms: string;
+  antonyms: string;
+  exampleSentence: string;
+  difficulty: 'basic' | 'intermediate' | 'cds_level';
+  status: 'new' | 'learning' | 'review_soon' | 'mastered';
+  nextReviewDate: string | null;
+  isCustom: boolean;
+  updatedAt: Date;
+}
+
+const studyVocabItemSchema = new Schema<StudyVocabItemDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true, index: true },
+    entryId: { type: String, required: true, maxlength: 120 },
+    word: { type: String, required: true, maxlength: 120 },
+    partOfSpeech: { type: String, default: 'Noun', maxlength: 60 },
+    meaning: { type: String, required: true, maxlength: 500 },
+    hindiMeaning: { type: String, default: null, maxlength: 200 },
+    synonyms: { type: String, default: '—', maxlength: 300 },
+    antonyms: { type: String, default: '—', maxlength: 300 },
+    exampleSentence: { type: String, default: '', maxlength: 600 },
+    difficulty: { type: String, enum: ['basic', 'intermediate', 'cds_level'], default: 'intermediate' },
+    status: { type: String, enum: ['new', 'learning', 'review_soon', 'mastered'], default: 'new' },
+    nextReviewDate: { type: String, default: null },
+    isCustom: { type: Boolean, default: false },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { collection: 'study_vocab_items', versionKey: false },
+);
+studyVocabItemSchema.index({ userId: 1, entryId: 1 }, { unique: true });
+
+export const StudyChapterProgressModel = getOrCreateModel<StudyChapterProgressDoc>(
+  'StudyChapterProgress',
+  studyChapterProgressSchema,
+);
+export const StudyWeakBranchModel = getOrCreateModel<StudyWeakBranchDoc>(
+  'StudyWeakBranch',
+  studyWeakBranchSchema,
+);
+export const StudyVocabItemModel = getOrCreateModel<StudyVocabItemDoc>(
+  'StudyVocabItem',
+  studyVocabItemSchema,
+);
+
+// =============================================================================
+// 13. Current Affairs Personal State, Manual Entries & Quiz Stats
+// =============================================================================
+export interface CurrentAffairsUserStateDoc {
+  _id: string;
+  userId: string;
+  entryKey: string;
+  isBookmarked: boolean;
+  revisionStatus: 'new' | 'revised' | 'mastered';
+  noteText: string | null;
+  scope: 'academy' | 'gk_hub';
+  updatedAt: Date;
+}
+
+const currentAffairsUserStateSchema = new Schema<CurrentAffairsUserStateDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true, index: true },
+    entryKey: { type: String, required: true, maxlength: 160 },
+    isBookmarked: { type: Boolean, default: false },
+    revisionStatus: { type: String, enum: ['new', 'revised', 'mastered'], default: 'new' },
+    noteText: { type: String, default: null, maxlength: 4000 },
+    scope: { type: String, enum: ['academy', 'gk_hub'], default: 'academy' },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { collection: 'current_affairs_user_state', versionKey: false },
+);
+currentAffairsUserStateSchema.index({ userId: 1, entryKey: 1 }, { unique: true });
+
+export interface CurrentAffairsPersonalEntryDoc {
+  _id: string;
+  userId: string;
+  dedupeKey: string;
+  clientId: string | null;
+  title: string;
+  category: string;
+  eventDate: string;
+  monthKey: string;
+  locationOrInstitution: string;
+  sourceName: string;
+  sourceInstitution: string;
+  sourceUrl: string;
+  verificationStatus: 'verified' | 'needs_review' | 'developing' | 'archived';
+  detailedExplanation: string;
+  background: string;
+  cdsImportanceReason: string;
+  scope: 'academy' | 'gk_hub';
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const currentAffairsPersonalEntrySchema = new Schema<CurrentAffairsPersonalEntryDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true, index: true },
+    dedupeKey: { type: String, required: true, maxlength: 320 },
+    clientId: { type: String, default: null, maxlength: 160 },
+    title: { type: String, required: true, maxlength: 240 },
+    category: { type: String, required: true, maxlength: 120 },
+    eventDate: { type: String, required: true, maxlength: 16 },
+    monthKey: { type: String, required: true, maxlength: 10 },
+    locationOrInstitution: { type: String, default: 'India', maxlength: 180 },
+    sourceName: { type: String, required: true, maxlength: 180 },
+    sourceInstitution: { type: String, default: '', maxlength: 180 },
+    sourceUrl: { type: String, required: true, maxlength: 500 },
+    verificationStatus: {
+      type: String,
+      enum: ['verified', 'needs_review', 'developing', 'archived'],
+      default: 'verified',
+    },
+    detailedExplanation: { type: String, required: true, maxlength: 4000 },
+    background: { type: String, default: '', maxlength: 2000 },
+    cdsImportanceReason: { type: String, default: '', maxlength: 1000 },
+    scope: { type: String, enum: ['academy', 'gk_hub'], default: 'academy' },
+  },
+  { collection: 'current_affairs_personal_entries', timestamps: true, versionKey: false },
+);
+currentAffairsPersonalEntrySchema.index({ userId: 1, dedupeKey: 1 }, { unique: true });
+currentAffairsPersonalEntrySchema.index({ userId: 1, eventDate: -1 });
+
+export interface CurrentAffairsQuizStatsDoc {
+  _id: string;
+  userId: string;
+  attempts: number;
+  lastAccuracyPct: number;
+  weakCategories: string[];
+  updatedAt: Date;
+}
+
+const currentAffairsQuizStatsSchema = new Schema<CurrentAffairsQuizStatsDoc>(
+  {
+    _id: { type: String, default: newId },
+    userId: { type: String, required: true, unique: true },
+    attempts: { type: Number, default: 0, min: 0 },
+    lastAccuracyPct: { type: Number, default: 0, min: 0, max: 100 },
+    weakCategories: { type: [String], default: [] },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { collection: 'current_affairs_quiz_stats', versionKey: false },
+);
+
+export const CurrentAffairsUserStateModel = getOrCreateModel<CurrentAffairsUserStateDoc>(
+  'CurrentAffairsUserState',
+  currentAffairsUserStateSchema,
+);
+export const CurrentAffairsPersonalEntryModel = getOrCreateModel<CurrentAffairsPersonalEntryDoc>(
+  'CurrentAffairsPersonalEntry',
+  currentAffairsPersonalEntrySchema,
+);
+export const CurrentAffairsQuizStatsModel = getOrCreateModel<CurrentAffairsQuizStatsDoc>(
+  'CurrentAffairsQuizStats',
+  currentAffairsQuizStatsSchema,
+);
+
 export const ALL_MODELS = [
   UserModel,
   UserProfileModel,
@@ -1754,5 +2173,16 @@ export const ALL_MODELS = [
   AdminContentAuditModel,
   AiConversationModel,
   AiMessageModel,
+  CurrentAffairsEntryModel,
+  CurrentAffairsBookmarkModel,
+  CurrentAffairsNoteModel,
+  DefenceChapterProgressModel,
+  DefenceAttemptModel,
+  StudyChapterProgressModel,
+  StudyWeakBranchModel,
+  StudyVocabItemModel,
+  CurrentAffairsUserStateModel,
+  CurrentAffairsPersonalEntryModel,
+  CurrentAffairsQuizStatsModel,
 ] as const;
 

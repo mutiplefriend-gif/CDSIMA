@@ -25,10 +25,19 @@ import {
 } from '../src/middleware/errorHandler.js';
 
 describe('MongoDB Infrastructure & Model Definitions', () => {
-  it('registers all 52 CDSIMA Mongoose models with explicit collection names', () => {
-    expect(ALL_MODELS.length).toBe(52);
+  it('registers all 63 CDSIMA Mongoose models with explicit collection names', () => {
+    expect(ALL_MODELS.length).toBe(63);
     const names = new Set(ALL_MODELS.map((m) => m.collection.name));
-    expect(names.size).toBe(52);
+    expect(names.size).toBe(63);
+    expect(names.has('current_affairs_user_state')).toBe(true);
+    expect(names.has('current_affairs_personal_entries')).toBe(true);
+    expect(names.has('current_affairs_quiz_stats')).toBe(true);
+    expect(names.has('study_chapter_progress')).toBe(true);
+    expect(names.has('study_weak_branches')).toBe(true);
+    expect(names.has('study_vocab_items')).toBe(true);
+    expect(names.has('current_affairs_entries')).toBe(true);
+    expect(names.has('current_affairs_bookmarks')).toBe(true);
+    expect(names.has('current_affairs_notes')).toBe(true);
     expect(names.has('planner_routines')).toBe(true);
     expect(names.has('planner_routine_exceptions')).toBe(true);
     expect(names.has('users')).toBe(true);

@@ -242,7 +242,12 @@ export type ReflectionChecklistDTO = z.infer<typeof reflectionChecklistSchema>;
 export const updatePsychologyReflectionSchema = z
   .object({
     reflectionNotes: z.string().max(2000).default(''),
-    checklist: reflectionChecklistSchema.default({}),
+    checklist: reflectionChecklistSchema.default({
+      clearExpression: false,
+      realisticResponse: false,
+      completeAttempt: false,
+      originalThought: false,
+    }),
   })
   .strict();
 export type UpdatePsychologyReflectionInput = z.infer<typeof updatePsychologyReflectionSchema>;

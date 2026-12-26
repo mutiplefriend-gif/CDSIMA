@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   evaluateQuestionAnswer,
   type AcademyScope,
@@ -6,6 +6,8 @@ import {
   type OptionLabel,
   type PaginatedQuestionsDTO,
   type QuestionAnswerReviewDTO,
+  type QuestionAttemptDTO,
+  type QuestionDetailDTO,
   type QuestionDifficulty,
   type QuestionSortOption,
   type QuestionSourceType,
@@ -13,6 +15,7 @@ import {
   type QuestionSummaryDTO,
 } from '@cdsima/shared';
 import { Bookmark, CheckCircle2, RotateCcw, Search, XCircle } from 'lucide-react';
+import { useAuth } from '../auth/AuthContext.js';
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Input } from '../../components/ui/index.js';
 import { SAMPLE_DEMO_QUESTIONS, type SampleQuestionItem } from './sampleQuestions.js';
 
@@ -23,9 +26,9 @@ export interface QuestionBankViewProps {
 }
 
 const SOURCE_LABELS: Record<QuestionSourceType, string> = {
-  official_pyq: 'Verified PYQ',
+  official_pyq: 'Verified Official PYQ',
   adapted_pyq: 'Adapted PYQ',
-  practice: 'Practice (Demo)',
+  practice: 'Original Practice',
 };
 
 const SUBJECT_LABELS: Record<QuestionSubjectSlug, string> = {
@@ -43,6 +46,7 @@ const DIFFICULTY_LABELS: Record<QuestionDifficulty, string> = {
 
 function filterSamples(params: {
   subject: string;
+  topic: string;
   sourceType: string;
   examYear: string;
   examSession: string;
@@ -53,6 +57,13 @@ function filterSamples(params: {
 }): SampleQuestionItem[] {
   let list = SAMPLE_DEMO_QUESTIONS.filter((item) => {
     if (params.subject && item.subjectSlug !== params.subject) return false;
+    if (
+      params.topic.trim() &&
+      !item.topicSlug.toLowerCase().includes(params.topic.trim().toLowerCase()) &&
+      !item.topicName.toLowerCase().includes(params.topic.trim().toLowerCase())
+    ) {
+      return false;
+    }
     if (params.sourceType && item.sourceType !== params.sourceType) return false;
     if (params.examYear && String(item.examYear ?? '') !== params.examYear) return false;
     if (params.examSession && item.examSession !== params.examSession) return false;
@@ -79,9 +90,12 @@ function filterSamples(params: {
 }
 
 export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProps) {
+  const { user } = useAuth();
+  const userId = user?.id;
   const defaultSourceType = mode === 'pyq' ? 'official_pyq' : '';
 
   const [subject, setSubject] = useState('');
+  const [topic, setTopic] = useState('');
   const [sourceType, setSourceType] = useState(defaultSourceType);
   const [examYear, setExamYear] = useState('');
   const [examSession, setExamSession] = useState('');
@@ -99,9 +113,15 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<QuestionDetailDTO | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [selectedOption, setSelectedOption] = useState<OptionLabel | null>(null);
   const [review, setReview] = useState<QuestionAnswerReviewDTO | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>([]);
+  const [savedItems, setSavedItems] = useState<QuestionSummaryDTO[]>([]);
+  const [attemptHistory, setAttemptHistory] = useState<QuestionAttemptDTO[]>([]);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'browse' | 'saved' | 'history'>('browse');
   const [localHistory, setLocalHistory] = useState<
@@ -110,10 +130,33 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
 
   const limit = 10;
 
+  const loadPersonalData = useCallback(async () => {
+    if (apiUnavailable) return;
+    try {
+      const [bmRes, attRes] = await Promise.all([
+        fetch('/api/questions/me/bookmarks', { credentials: 'include' }),
+        fetch('/api/questions/me/attempts?limit=30', { credentials: 'include' }),
+      ]);
+      if (bmRes.ok) {
+        const data = (await bmRes.json()) as { items?: QuestionSummaryDTO[] };
+        const list = data.items ?? [];
+        setSavedItems(list);
+        setBookmarkedIds(list.map((x) => x.id));
+      }
+      if (attRes.ok) {
+        const data = (await attRes.json()) as { items?: QuestionAttemptDTO[] };
+        setAttemptHistory(data.items ?? []);
+      }
+    } catch {
+      // Unauthenticated or unreachable — keep browsing functional
+    }
+  }, [apiUnavailable]);
+
   useEffect(() => {
     let active = true;
     const params = new URLSearchParams();
     if (subject) params.set('subject', subject);
+    if (topic.trim()) params.set('topic', topic.trim().toLowerCase());
     if (sourceType) params.set('sourceType', sourceType);
     if (examYear) params.set('examYear', examYear);
     if (examSession) params.set('examSession', examSession);
@@ -137,12 +180,17 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
         setItems(data.items);
         setTotal(data.total);
         setTotalPages(data.totalPages);
+        const serverBookmarked = data.items.filter((i) => i.isBookmarked).map((i) => i.id);
+        if (serverBookmarked.length > 0) {
+          setBookmarkedIds((prev) => Array.from(new Set([...prev, ...serverBookmarked])));
+        }
       })
       .catch(() => {
         if (!active) return;
-        // Honest fallback to clearly labeled demo/practice sample items when backend DB is offline
+        // Honest fallback to clearly labeled original practice sample items when API is offline
         const local = filterSamples({
           subject,
+          topic,
           sourceType,
           examYear,
           examSession,
@@ -163,15 +211,33 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
     return () => {
       active = false;
     };
-  }, [subject, sourceType, examYear, examSession, academyScope, difficulty, q, sort, page]);
+  }, [subject, topic, sourceType, examYear, examSession, academyScope, difficulty, q, sort, page]);
+
+  // Clear user-specific caches when switching accounts or logging out
+  useEffect(() => {
+    setBookmarkedIds([]);
+    setSavedItems([]);
+    setAttemptHistory([]);
+    setLocalHistory([]);
+    setFeedbackMsg(null);
+  }, [userId]);
+
+  useEffect(() => {
+    if (!apiUnavailable && (activeTab === 'saved' || activeTab === 'history')) {
+      void loadPersonalData();
+    }
+  }, [activeTab, apiUnavailable, loadPersonalData, userId]);
 
   const activeSample = useMemo(
     () => SAMPLE_DEMO_QUESTIONS.find((item) => item.id === selectedId) ?? null,
     [selectedId],
   );
 
+  const activeQuestionDetail = apiUnavailable ? activeSample : selectedDetail;
+
   function resetFilters() {
     setSubject('');
+    setTopic('');
     setSourceType(defaultSourceType);
     setExamYear('');
     setExamSession('');
@@ -181,33 +247,99 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
     setSort('year_desc');
     setPage(1);
     setSelectedId(null);
+    setSelectedDetail(null);
     setSelectedOption(null);
     setReview(null);
     setFeedbackMsg(null);
   }
 
-  function handleSelectQuestion(id: string) {
+  async function handleSelectQuestion(id: string) {
+    if (selectedId === id) {
+      setSelectedId(null);
+      setSelectedDetail(null);
+      setSelectedOption(null);
+      setReview(null);
+      return;
+    }
+
     setSelectedId(id);
     setSelectedOption(null);
     setReview(null);
     setFeedbackMsg(null);
+    setErrorMsg(null);
+
+    if (apiUnavailable) {
+      const sample = SAMPLE_DEMO_QUESTIONS.find((item) => item.id === id) ?? null;
+      setSelectedDetail(sample);
+      return;
+    }
+
+    setDetailLoading(true);
+    setSelectedDetail(null);
+    try {
+      const res = await fetch(`/api/questions/${encodeURIComponent(id)}`, {
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        setErrorMsg('Unable to load question details. Please retry.');
+        return;
+      }
+      const data = (await res.json()) as { question?: QuestionDetailDTO };
+      if (data.question) {
+        setSelectedDetail(data.question);
+      }
+    } catch {
+      setErrorMsg('Network error while loading question details.');
+    } finally {
+      setDetailLoading(false);
+    }
   }
 
-  function handleToggleBookmark(id: string) {
-    setBookmarkedIds((prev) => {
-      const exists = prev.includes(id);
-      const next = exists ? prev.filter((x) => x !== id) : [...prev, id];
+  async function handleToggleBookmark(id: string, summary?: QuestionSummaryDTO) {
+    const exists = bookmarkedIds.includes(id);
+    setFeedbackMsg(null);
+    setErrorMsg(null);
+
+    if (apiUnavailable) {
+      setBookmarkedIds((prev) => (exists ? prev.filter((x) => x !== id) : [...prev, id]));
       setFeedbackMsg(
         exists
-          ? 'Removed from saved questions (local session).'
-          : 'Saved to bookmarks (local session — DB persistence activates after Phase 10 recovery).',
+          ? 'Removed from saved questions (offline session).'
+          : 'Saved to bookmarks for this offline session.',
       );
-      return next;
-    });
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/questions/${encodeURIComponent(id)}/bookmark`, {
+        method: exists ? 'DELETE' : 'POST',
+        credentials: 'include',
+      });
+      if (res.status === 401) {
+        setFeedbackMsg('Please sign in to save bookmarks to your account.');
+        return;
+      }
+      if (!res.ok) {
+        setErrorMsg('Unable to update bookmark right now.');
+        return;
+      }
+      setBookmarkedIds((prev) => (exists ? prev.filter((x) => x !== id) : [...prev, id]));
+      if (exists) {
+        setSavedItems((prev) => prev.filter((item) => item.id !== id));
+      } else if (summary) {
+        setSavedItems((prev) =>
+          prev.some((item) => item.id === id) ? prev : [{ ...summary, isBookmarked: true }, ...prev],
+        );
+      }
+      setFeedbackMsg(exists ? 'Removed from saved questions.' : 'Saved to your bookmarks.');
+    } catch {
+      setErrorMsg('Network error while updating bookmark.');
+    }
   }
 
   async function handleSubmitAnswer() {
-    if (!selectedId || !selectedOption) return;
+    if (!selectedId || !selectedOption || submitting) return;
+    setErrorMsg(null);
     if (apiUnavailable && activeSample) {
       const ev = evaluateQuestionAnswer({
         selectedOption,
@@ -239,8 +371,9 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
       return;
     }
 
+    setSubmitting(true);
     try {
-      const res = await fetch(`/api/questions/${selectedId}/evaluate`, {
+      const res = await fetch(`/api/questions/${encodeURIComponent(selectedId)}/evaluate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -252,15 +385,22 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
       }
       const data = (await res.json()) as { review: QuestionAnswerReviewDTO };
       setReview(data.review);
+      void loadPersonalData();
     } catch {
       setErrorMsg('Network error while evaluating answer.');
+    } finally {
+      setSubmitting(false);
     }
   }
 
   const displayedItems =
     activeTab === 'saved'
-      ? items.filter((item) => bookmarkedIds.includes(item.id))
+      ? apiUnavailable
+        ? items.filter((item) => bookmarkedIds.includes(item.id))
+        : savedItems
       : items;
+
+  const historyCount = apiUnavailable ? localHistory.length : attemptHistory.length;
 
   return (
     <div className="space-y-6">
@@ -269,13 +409,15 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
           <Badge tone={mode === 'pyq' ? 'olive' : 'navy'}>
             {mode === 'pyq' ? 'PYQ Archive' : 'Question Bank'}
           </Badge>
-          <Badge tone="saffron">Phase 11</Badge>
+          <Badge tone="neutral">
+            {sourceType === 'official_pyq' ? 'Official UPSC Provenance Only' : 'Strict Source Separation'}
+          </Badge>
         </div>
         <CardHeader title={title} subtitle={subtitle} />
 
         {apiUnavailable ? (
-          <Alert tone="warning" title="Demo / Offline Mode (Database Unavailable)">
-            Live MongoDB question API is currently unreachable. Showing clearly labeled{' '}
+          <Alert tone="warning" title="Offline Practice Mode">
+            Live question storage is currently unreachable. Showing clearly labeled{' '}
             <strong>original CDSIMA demo practice questions</strong> only — zero fabricated or
             copyrighted official UPSC PYQs are included.
           </Alert>
@@ -313,7 +455,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
             size="sm"
             onClick={() => setActiveTab('history')}
           >
-            Attempt History ({localHistory.length})
+            Attempt History ({historyCount})
           </Button>
         </div>
       </Card>
@@ -321,7 +463,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
       <Card>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
-            <label htmlFor="qb-subject" className="block text-xs font-medium text-slate-600 mb-1">
+            <label htmlFor="qb-subject" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               Subject
             </label>
             <select
@@ -331,7 +473,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
                 setSubject(e.target.value);
                 setPage(1);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-muted)] px-3 py-2 text-sm text-[var(--text-primary)]"
             >
               <option value="">All Subjects</option>
               <option value="english">English</option>
@@ -341,7 +483,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
           </div>
 
           <div>
-            <label htmlFor="qb-source" className="block text-xs font-medium text-slate-600 mb-1">
+            <label htmlFor="qb-source" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               Source Classification
             </label>
             <select
@@ -351,17 +493,17 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
                 setSourceType(e.target.value);
                 setPage(1);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-muted)] px-3 py-2 text-sm text-[var(--text-primary)]"
             >
               <option value="">All Sources</option>
               <option value="official_pyq">Verified Official PYQ</option>
               <option value="adapted_pyq">Adapted PYQ</option>
-              <option value="practice">Practice / Demo</option>
+              <option value="practice">Original Practice</option>
             </select>
           </div>
 
           <div>
-            <label htmlFor="qb-difficulty" className="block text-xs font-medium text-slate-600 mb-1">
+            <label htmlFor="qb-difficulty" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               Difficulty
             </label>
             <select
@@ -371,7 +513,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
                 setDifficulty(e.target.value);
                 setPage(1);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-muted)] px-3 py-2 text-sm text-[var(--text-primary)]"
             >
               <option value="">All Levels</option>
               <option value="basic">Basic</option>
@@ -382,7 +524,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
           </div>
 
           <div>
-            <label htmlFor="qb-academy" className="block text-xs font-medium text-slate-600 mb-1">
+            <label htmlFor="qb-academy" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               Academy Scope
             </label>
             <select
@@ -392,7 +534,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
                 setAcademyScope(e.target.value as AcademyScope | '');
                 setPage(1);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-muted)] px-3 py-2 text-sm text-[var(--text-primary)]"
             >
               <option value="">All Academies</option>
               <option value="ALL">Common (ALL)</option>
@@ -404,7 +546,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
           </div>
 
           <div>
-            <label htmlFor="qb-year" className="block text-xs font-medium text-slate-600 mb-1">
+            <label htmlFor="qb-year" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               Exam Year
             </label>
             <Input
@@ -421,7 +563,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
           </div>
 
           <div>
-            <label htmlFor="qb-session" className="block text-xs font-medium text-slate-600 mb-1">
+            <label htmlFor="qb-session" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               CDS Session
             </label>
             <select
@@ -431,7 +573,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
                 setExamSession(e.target.value as ExamSession | '');
                 setPage(1);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-muted)] px-3 py-2 text-sm text-[var(--text-primary)]"
             >
               <option value="">Both Sessions</option>
               <option value="I">CDS I</option>
@@ -440,7 +582,24 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
           </div>
 
           <div>
-            <label htmlFor="qb-sort" className="block text-xs font-medium text-slate-600 mb-1">
+            <label htmlFor="qb-topic" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+              Topic Slug
+            </label>
+            <input
+              id="qb-topic"
+              type="text"
+              value={topic}
+              onChange={(e) => {
+                setTopic(e.target.value);
+                setPage(1);
+              }}
+              placeholder="e.g. arithmetic, algebra"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-muted)] px-3 py-2 text-sm text-[var(--text-primary)]"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="qb-sort" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               Sort By
             </label>
             <select
@@ -450,7 +609,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
                 setSort(e.target.value as QuestionSortOption);
                 setPage(1);
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-muted)] px-3 py-2 text-sm text-[var(--text-primary)]"
             >
               <option value="year_desc">Year (Newest First)</option>
               <option value="year_asc">Year (Oldest First)</option>
@@ -458,13 +617,15 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
               <option value="newest">Recently Added</option>
             </select>
           </div>
+        </div>
 
-          <div>
-            <label htmlFor="qb-search" className="block text-xs font-medium text-slate-600 mb-1">
+        <div className="mt-3 flex flex-col sm:flex-row gap-3 sm:items-end justify-between">
+          <div className="flex-1 max-w-md">
+            <label htmlFor="qb-search" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               Search
             </label>
             <div className="relative">
-              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" aria-hidden="true" />
+              <Search className="h-4 w-4 text-[var(--text-muted)] absolute left-3 top-2.5" aria-hidden="true" />
               <input
                 id="qb-search"
                 type="text"
@@ -474,13 +635,11 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
                   setPage(1);
                 }}
                 placeholder="Topic or keyword..."
-                className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm"
+                className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-muted)] pl-9 pr-3 py-2 text-sm text-[var(--text-primary)]"
               />
             </div>
           </div>
-        </div>
 
-        <div className="mt-4 flex justify-end">
           <Button variant="outline" size="sm" onClick={resetFilters}>
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
             Reset Filters
@@ -489,26 +648,40 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
       </Card>
 
       {activeTab === 'history' ? (
-        localHistory.length === 0 ? (
+        historyCount === 0 ? (
           <EmptyState
             title="No attempts recorded yet"
             description="Open any question and submit an answer to review explanations and track attempts."
           />
         ) : (
           <div className="space-y-3">
-            {localHistory.map((h, idx) => (
+            {(apiUnavailable ? localHistory : attemptHistory).map((h, idx) => (
               <Card key={`${h.questionId}-${idx}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="font-medium text-navy-900">{h.topicName}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="font-medium text-[var(--text-heading)]">{h.topicName}</p>
+                    <p className="text-xs text-[var(--text-muted)]">
                       Question: {h.questionId} · Selected: {h.selectedOption ?? 'Skipped'} · Marks:{' '}
                       {h.marksAwarded}
                     </p>
                   </div>
-                  <Badge tone={h.isCorrect ? 'olive' : 'saffron'}>
-                    {h.isCorrect ? 'Correct' : 'Incorrect'}
-                  </Badge>
+                  <div className="flex items-center gap-2">
+                    <Badge tone={h.isCorrect ? 'olive' : 'saffron'}>
+                      {h.isCorrect ? 'Correct' : 'Incorrect'}
+                    </Badge>
+                    {!h.isCorrect ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setActiveTab('browse');
+                          void handleSelectQuestion(h.questionId);
+                        }}
+                      >
+                        Retry
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
               </Card>
             ))}
@@ -521,19 +694,23 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
       ) : displayedItems.length === 0 ? (
         <EmptyState
           title={
-            sourceType === 'official_pyq'
-              ? 'No verified official PYQs seeded yet'
-              : 'No matching questions found'
+            activeTab === 'saved'
+              ? 'No saved questions yet'
+              : sourceType === 'official_pyq'
+                ? 'No verified official PYQs seeded yet'
+                : 'No matching questions found'
           }
           description={
-            sourceType === 'official_pyq'
-              ? 'CDSIMA never fabricates official UPSC PYQs. Switch Source Classification to "Practice / Demo" or "All Sources" to try clearly labeled original demo questions.'
-              : 'Try broadening or resetting your filters.'
+            activeTab === 'saved'
+              ? 'Bookmark questions while browsing to review them here.'
+              : sourceType === 'official_pyq'
+                ? 'CDSIMA never fabricates official UPSC PYQs. Switch Source Classification to "Original Practice" or "All Sources" to practice clearly labeled original questions.'
+                : 'Try broadening or resetting your filters.'
           }
           action={
-            sourceType === 'official_pyq' ? (
+            activeTab === 'browse' && sourceType === 'official_pyq' ? (
               <Button variant="primary" size="sm" onClick={() => setSourceType('practice')}>
-                View Original Demo Practice Questions
+                View Original Practice Questions
               </Button>
             ) : undefined
           }
@@ -562,7 +739,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
                   <Button
                     variant={isSaved ? 'primary' : 'outline'}
                     size="sm"
-                    onClick={() => handleToggleBookmark(item.id)}
+                    onClick={() => void handleToggleBookmark(item.id, item)}
                     aria-label={isSaved ? 'Remove bookmark' : 'Bookmark question'}
                   >
                     <Bookmark className="h-4 w-4" aria-hidden="true" />
@@ -570,10 +747,10 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
                   </Button>
                 </div>
 
-                <p className="mt-3 text-navy-900 font-medium leading-relaxed">
+                <p className="mt-3 text-[var(--text-heading)] font-medium leading-relaxed">
                   {item.stemMarkdown}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
                   Topic: {item.topicName} · Marks: +{item.marks} / −{item.negativeMarks} · Source:{' '}
                   {item.sourceReference ?? 'Unspecified'}
                 </p>
@@ -582,71 +759,80 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
                   <Button
                     variant={isSelected ? 'primary' : 'outline'}
                     size="sm"
-                    onClick={() => handleSelectQuestion(item.id)}
+                    onClick={() => void handleSelectQuestion(item.id)}
                   >
                     {isSelected ? 'Hide Answer Panel' : 'Attempt & Review'}
                   </Button>
                 </div>
 
-                {isSelected && activeSample ? (
-                  <div className="mt-4 border-t border-slate-200 pt-4 space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {activeSample.options.map((opt) => (
-                        <button
-                          key={opt.label}
-                          type="button"
-                          onClick={() => setSelectedOption(opt.label)}
-                          className={`text-left rounded-lg border px-3 py-2 text-sm transition ${
-                            selectedOption === opt.label
-                              ? 'border-navy-900 bg-navy-50 font-medium text-navy-900'
-                              : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                          }`}
-                        >
-                          <span className="font-mono font-semibold mr-2">{opt.label}.</span>
-                          {opt.text}
-                        </button>
-                      ))}
-                    </div>
+                {isSelected ? (
+                  <div className="mt-4 border-t border-[var(--border-subtle)] pt-4 space-y-3">
+                    {detailLoading ? (
+                      <Alert tone="info">Loading options...</Alert>
+                    ) : activeQuestionDetail && activeQuestionDetail.id === item.id ? (
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {activeQuestionDetail.options.map((opt) => (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => setSelectedOption(opt.label)}
+                              className={`text-left rounded-lg border px-3 py-2 text-sm transition ${
+                                selectedOption === opt.label
+                                  ? 'border-[var(--accent-secondary)] bg-[var(--accent-primary-soft)] font-medium text-[var(--text-heading)]'
+                                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-elevated)] text-[var(--text-primary)]'
+                              }`}
+                            >
+                              <span className="font-mono font-semibold mr-2">{opt.label}.</span>
+                              {opt.text}
+                            </button>
+                          ))}
+                        </div>
 
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      disabled={!selectedOption}
-                      onClick={() => void handleSubmitAnswer()}
-                    >
-                      Check Answer
-                    </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={!selectedOption || submitting}
+                          isLoading={submitting}
+                          onClick={() => void handleSubmitAnswer()}
+                        >
+                          Check Answer
+                        </Button>
+                      </>
+                    ) : (
+                      <Alert tone="warning">Options unavailable for this question.</Alert>
+                    )}
 
                     {review && review.questionId === item.id ? (
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2 text-sm">
+                      <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] p-4 space-y-2 text-sm">
                         <div className="flex items-center gap-2 font-semibold">
                           {review.isCorrect ? (
                             <>
                               <CheckCircle2 className="h-4 w-4 text-olive-700" aria-hidden="true" />
-                              <span className="text-olive-800">
+                              <span className="text-olive-700">
                                 Correct! (+{review.marksAwarded} marks)
                               </span>
                             </>
                           ) : (
                             <>
                               <XCircle className="h-4 w-4 text-red-600" aria-hidden="true" />
-                              <span className="text-red-700">
+                              <span className="text-[var(--status-danger-text)]">
                                 Incorrect ({review.marksAwarded} marks). Correct answer:{' '}
                                 {review.correctOption}
                               </span>
                             </>
                           )}
                         </div>
-                        <p className="text-slate-700">
+                        <p className="text-[var(--text-primary)]">
                           <strong>Explanation:</strong> {review.explanationMarkdown}
                         </p>
                         {review.shortcutMarkdown ? (
-                          <p className="text-slate-600">
+                          <p className="text-[var(--text-secondary)]">
                             <strong>Shortcut:</strong> {review.shortcutMarkdown}
                           </p>
                         ) : null}
                         {review.commonMistakeNote ? (
-                          <p className="text-slate-600">
+                          <p className="text-[var(--text-secondary)]">
                             <strong>Common Mistake:</strong> {review.commonMistakeNote}
                           </p>
                         ) : null}
@@ -658,7 +844,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
             );
           })}
 
-          {totalPages > 1 ? (
+          {activeTab === 'browse' && totalPages > 1 ? (
             <div className="flex items-center justify-between pt-2">
               <Button
                 variant="outline"
@@ -668,7 +854,7 @@ export function QuestionBankView({ mode, title, subtitle }: QuestionBankViewProp
               >
                 Previous
               </Button>
-              <span className="text-xs text-slate-600">
+              <span className="text-xs text-[var(--text-muted)]">
                 Page {page} of {totalPages}
               </span>
               <Button

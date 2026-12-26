@@ -48,6 +48,27 @@ export const updateProfileSchema = z
 
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 
+export const CDS_DOCUMENT_CHECKLIST_IDS = [
+  'photo-id',
+  'tenth-cert',
+  'twelfth-cert',
+  'grad-docs',
+  'admit-card',
+  'photos',
+  'ncc-cert',
+] as const;
+
+export type CdsDocumentChecklistId = (typeof CDS_DOCUMENT_CHECKLIST_IDS)[number];
+
+export const updateDocumentChecklistSchema = z
+  .object({
+    checklist: z.partialRecord(z.enum(CDS_DOCUMENT_CHECKLIST_IDS), z.boolean()),
+    mode: z.enum(['replace', 'merge_missing']).default('replace'),
+  })
+  .strict();
+
+export type UpdateDocumentChecklistInput = z.infer<typeof updateDocumentChecklistSchema>;
+
 export interface UserProfileDTO {
   userId: string;
   email: string;
@@ -58,6 +79,7 @@ export interface UserProfileDTO {
   educationLevel: string | null;
   timezone: string;
   dailyStudyGoalMinutes: number;
+  documentChecklist: Record<string, boolean>;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;

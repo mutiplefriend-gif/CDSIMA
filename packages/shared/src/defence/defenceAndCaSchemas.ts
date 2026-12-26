@@ -1,4 +1,5 @@
-import type { CurrentAffairsCategory } from '../gk/gkSyllabus.js';
+import { z } from 'zod';
+import { CURRENT_AFFAIRS_CATEGORIES, type CurrentAffairsCategory } from '../gk/gkSyllabus.js';
 import type { QuestionOptionLabel } from '../scoring/cdsScoring.js';
 
 export type CaVerificationStatus = 'verified' | 'needs_review' | 'developing' | 'archived';
@@ -263,5 +264,239 @@ export function getDefenceInventoryStats() {
     linkedPhase9Chapters: EXISTING_GK_DEFENCE_LINKS.length,
     officialCount,
     supplementaryCount: totalChapters - officialCount,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Database-Backed Current Affairs API Schemas & DTOs
+// ---------------------------------------------------------------------------
+
+export const CA_VERIFICATION_STATUSES = [
+  'verified',
+  'needs_review',
+  'developing',
+  'archived',
+] as const;
+
+const ISO_DATE_RX = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_KEY_RX = /^\d{4}-\d{2}$/;
+
+const SAFE_HTTP_URL_SCHEMA = z
+  .string()
+  .trim()
+  .url('Source URL must be a valid URL')
+  .refine(
+    (v) => v.startsWith('https://') || v.startsWith('http://'),
+    'Source URL must start with https:// or http://',
+  );
+
+export const currentAffairsFilterSchema = z
+  .object({
+    category: z.enum(CURRENT_AFFAIRS_CATEGORIES).optional(),
+    monthKey: z.string().regex(MONTH_KEY_RX, 'monthKey must be YYYY-MM').optional(),
+    date: z.string().regex(ISO_DATE_RX, 'date must be YYYY-MM-DD').optional(),
+    verificationStatus: z.enum(CA_VERIFICATION_STATUSES).optional(),
+    q: z.string().trim().max(120).optional(),
+    page: z.coerce.number().int().min(1).max(1000).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+  })
+  .strict();
+
+export type CurrentAffairsFilterInput = z.infer<typeof currentAffairsFilterSchema>;
+
+export const createCurrentAffairsEntrySchema = z
+  .object({
+    title: z.string().trim().min(5, 'Title must be at least 5 characters').max(240),
+    eventDate: z.string().regex(ISO_DATE_RX, 'eventDate must be YYYY-MM-DD'),
+    publicationDate: z.string().regex(ISO_DATE_RX, 'publicationDate must be YYYY-MM-DD'),
+    category: z.enum(CURRENT_AFFAIRS_CATEGORIES),
+    summary: z.string().trim().min(10, 'Summary must be at least 10 characters').max(3000),
+    examRelevance: z.string().trim().min(5, 'Exam relevance is required').max(1500),
+    keyFacts: z.array(z.string().trim().min(1).max(400)).max(20).default([]),
+    sourceName: z.string().trim().min(2, 'Source name is required').max(200),
+    sourceUrl: SAFE_HTTP_URL_SCHEMA,
+    verificationStatus: z.enum(CA_VERIFICATION_STATUSES).default('needs_review'),
+    isPublished: z.boolean().default(false),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.isPublished && data.verificationStatus !== 'verified') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['verificationStatus'],
+        message: 'Current affairs entries cannot be published unless verificationStatus is "verified".',
+      });
+    }
+  });
+
+export type CreateCurrentAffairsEntryInput = z.infer<typeof createCurrentAffairsEntrySchema>;
+
+export const updateCurrentAffairsEntrySchema = z
+  .object({
+    title: z.string().trim().min(5).max(240).optional(),
+    eventDate: z.string().regex(ISO_DATE_RX).optional(),
+    publicationDate: z.string().regex(ISO_DATE_RX).optional(),
+    category: z.enum(CURRENT_AFFAIRS_CATEGORIES).optional(),
+    summary: z.string().trim().min(10).max(3000).optional(),
+    examRelevance: z.string().trim().min(5).max(1500).optional(),
+    keyFacts: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
+    sourceName: z.string().trim().min(2).max(200).optional(),
+    sourceUrl: SAFE_HTTP_URL_SCHEMA.optional(),
+    verificationStatus: z.enum(CA_VERIFICATION_STATUSES).optional(),
+    isPublished: z.boolean().optional(),
+  })
+  .strict();
+
+export type UpdateCurrentAffairsEntryInput = z.infer<typeof updateCurrentAffairsEntrySchema>;
+
+export const bulkImportCurrentAffairsSchema = z
+  .object({
+    items: z.array(createCurrentAffairsEntrySchema).min(1).max(200),
+  })
+  .strict();
+
+export type BulkImportCurrentAffairsInput = z.infer<typeof bulkImportCurrentAffairsSchema>;
+
+export const saveCaNoteSchema = z
+  .object({
+    noteText: z.string().trim().max(4000),
+  })
+  .strict();
+
+export interface CurrentAffairsEntryDTO {
+  id: string;
+  title: string;
+  eventDate: string;
+  publicationDate: string;
+  monthKey: string;
+  category: CurrentAffairsCategory;
+  summary: string;
+  examRelevance: string;
+  keyFacts: string[];
+  sourceName: string;
+  sourceUrl: string;
+  verificationStatus: CaVerificationStatus;
+  lastVerifiedAt: string | null;
+  isPublished: boolean;
+  isBookmarked?: boolean;
+  userNote?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CurrentAffairsCoverageDTO {
+  total: number;
+  published: number;
+  verified: number;
+  pendingVerification: number;
+  byCategory: Record<string, number>;
+  byMonth: Record<string, { total: number; verified: number }>;
+  dateRange: { earliest: string | null; latest: string | null };
+}
+
+// ---------------------------------------------------------------------------
+// Defence Academy MongoDB Persistence Schemas & DTOs
+// ---------------------------------------------------------------------------
+
+export const defenceSlugSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(120)
+  .regex(/^[a-z0-9-]+$/, 'Invalid defence chapter slug.');
+
+export const defenceCompletionSchema = z
+  .object({
+    isRevised: z.boolean(),
+  })
+  .strict();
+
+export const defenceNoteSchema = z
+  .object({
+    noteText: z.string().trim().max(4000),
+  })
+  .strict();
+
+export const defenceAttemptAnswerSchema = z
+  .object({
+    questionId: z.string().trim().min(1).max(120),
+    selectedOption: z.enum(['A', 'B', 'C', 'D']).nullable(),
+    isCorrect: z.boolean().nullable(),
+  })
+  .strict();
+
+export const createDefenceAttemptSchema = z
+  .object({
+    chapterSlug: defenceSlugSchema,
+    totalQuestions: z.coerce.number().int().min(1).max(200),
+    attemptedCount: z.coerce.number().int().min(0).max(200),
+    correctCount: z.coerce.number().int().min(0).max(200),
+    incorrectCount: z.coerce.number().int().min(0).max(200),
+    unattemptedCount: z.coerce.number().int().min(0).max(200),
+    rawScore: z.coerce.number().min(-200).max(500),
+    maxScore: z.coerce.number().positive().max(500),
+    accuracyPct: z.coerce.number().min(0).max(100),
+    answers: z.array(defenceAttemptAnswerSchema).max(200).default([]),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.attemptedCount !== data.correctCount + data.incorrectCount) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['attemptedCount'],
+        message: 'attemptedCount must equal correctCount + incorrectCount.',
+      });
+    }
+    if (data.attemptedCount + data.unattemptedCount !== data.totalQuestions) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['totalQuestions'],
+        message: 'totalQuestions must equal attemptedCount + unattemptedCount.',
+      });
+    }
+    if (data.rawScore > data.maxScore + 0.01) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['rawScore'],
+        message: 'rawScore cannot exceed maxScore.',
+      });
+    }
+  });
+
+export type CreateDefenceAttemptInput = z.infer<typeof createDefenceAttemptSchema>;
+
+export interface DefenceChapterStateDTO {
+  chapterSlug: string;
+  isRevised: boolean;
+  isBookmarked: boolean;
+  noteText: string | null;
+  bestAccuracyPct: number | null;
+  lastAccuracyPct: number | null;
+  attemptCount: number;
+  updatedAt: string;
+}
+
+export interface DefenceAttemptDTO {
+  id: string;
+  chapterSlug: string;
+  totalQuestions: number;
+  attemptedCount: number;
+  correctCount: number;
+  incorrectCount: number;
+  unattemptedCount: number;
+  rawScore: number;
+  maxScore: number;
+  accuracyPct: number;
+  submittedAt: string;
+}
+
+export interface DefenceStudentProgressDTO {
+  chapters: DefenceChapterStateDTO[];
+  recentAttempts: DefenceAttemptDTO[];
+  stats: {
+    revisedCount: number;
+    bookmarkedCount: number;
+    notesCount: number;
+    totalAttempts: number;
   };
 }

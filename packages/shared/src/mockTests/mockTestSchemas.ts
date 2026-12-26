@@ -169,6 +169,8 @@ export interface MockTestResultDTO {
   avgSecondsPerQuestion: number;
   subjectBreakdown: SubjectPerformanceDTO[];
   sectionBreakdown: SubjectPerformanceDTO[];
+  topicBreakdown?: SubjectPerformanceDTO[];
+  weakTopics?: SubjectPerformanceDTO[];
 }
 
 export interface MockTestReviewItemDTO {
@@ -225,4 +227,62 @@ export function computeRemainingSeconds(expiresAtIso: string, nowMs: number = Da
   const expiresMs = Date.parse(expiresAtIso);
   if (!Number.isFinite(expiresMs)) return 0;
   return Math.max(0, Math.ceil((expiresMs - nowMs) / 1000));
+}
+
+export const adminCreateMockTestSchema = z
+  .object({
+    title: z.string().trim().min(5, 'Title must be at least 5 characters').max(200),
+    description: z.string().trim().max(2000).default(''),
+    instructions: z.string().trim().max(4000).default(''),
+    category: z.enum(MOCK_TEST_CATEGORIES).default('custom'),
+    academyTarget: z.enum(ACADEMY_SCOPES).default('ALL'),
+    durationSeconds: z.coerce.number().int().min(60, 'Minimum duration is 60 seconds').max(14400),
+    negativeMarkingFactor: z.coerce.number().min(0).max(1).default(0.3333),
+    questionIds: z.array(z.string().trim().min(1)).max(200).default([]),
+    isOfficialProvenance: z.boolean().default(false),
+    sourceReference: z.string().trim().max(500).nullable().optional(),
+    isPublished: z.boolean().default(false),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.isPublished && data.questionIds.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['questionIds'],
+        message: 'Cannot publish an empty mock test. Assign at least one question.',
+      });
+    }
+    if (data.isOfficialProvenance && data.isPublished && (!data.sourceReference || data.sourceReference.length < 5)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['sourceReference'],
+        message: 'Official-provenance mock tests require a verified sourceReference before publishing.',
+      });
+    }
+  });
+
+export type AdminCreateMockTestInput = z.infer<typeof adminCreateMockTestSchema>;
+
+export const adminUpdateMockTestSchema = z
+  .object({
+    title: z.string().trim().min(5).max(200).optional(),
+    description: z.string().trim().max(2000).optional(),
+    instructions: z.string().trim().max(4000).optional(),
+    category: z.enum(MOCK_TEST_CATEGORIES).optional(),
+    academyTarget: z.enum(ACADEMY_SCOPES).optional(),
+    durationSeconds: z.coerce.number().int().min(60).max(14400).optional(),
+    negativeMarkingFactor: z.coerce.number().min(0).max(1).optional(),
+    questionIds: z.array(z.string().trim().min(1)).max(200).optional(),
+    isOfficialProvenance: z.boolean().optional(),
+    sourceReference: z.string().trim().max(500).nullable().optional(),
+    isPublished: z.boolean().optional(),
+  })
+  .strict();
+
+export type AdminUpdateMockTestInput = z.infer<typeof adminUpdateMockTestSchema>;
+
+export interface AdminMockTestItemDTO extends MockTestSummaryDTO {
+  instructions: string;
+  questionIds: string[];
+  isPublished: boolean;
 }

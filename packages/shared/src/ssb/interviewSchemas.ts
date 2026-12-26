@@ -146,7 +146,16 @@ export type SubmitInterviewAttemptInput = z.infer<typeof submitInterviewAttemptS
 export const updateInterviewSelfEvalSchema = z
   .object({
     improvementNotes: z.string().max(2000).default(''),
-    selfEval: interviewSelfEvalSchema.default({}),
+    selfEval: interviewSelfEvalSchema.default({
+      clarity: false,
+      honesty: false,
+      specificity: false,
+      consistency: false,
+      relevance: false,
+      communication: false,
+      supportingExamples: false,
+      improvementIdentified: false,
+    }),
   })
   .strict();
 export type UpdateInterviewSelfEvalInput = z.infer<typeof updateInterviewSelfEvalSchema>;

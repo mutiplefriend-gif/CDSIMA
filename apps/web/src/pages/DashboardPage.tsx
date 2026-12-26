@@ -99,8 +99,8 @@ export function DashboardPage() {
     return (
       <Card padding="lg">
         <Alert tone="error" title="Dashboard Data Unavailable">
-          {error ?? 'No dashboard data returned.'} Verify MongoDB connectivity via /api/health
-          resolution if the database service is offline.
+          {error ?? 'No dashboard data returned.'} Please try again once platform services are
+          reachable.
         </Alert>
         <div className="mt-4">
           <Link to="/profile">

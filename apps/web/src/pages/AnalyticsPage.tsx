@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { AnalyticsSummaryDTO } from '@cdsima/shared';
 import { BarChart3 } from 'lucide-react';
-import { Alert, Badge, Card, CardHeader } from '../components/ui/index.js';
+import { Alert, Badge, Button, Card, CardHeader } from '../components/ui/index.js';
 import { useAuth } from '../features/auth/AuthContext.js';
 import { describePlatformError, fetchAnalyticsSummary } from '../features/platform/platformApi.js';
 
@@ -11,19 +11,30 @@ export function AnalyticsPage() {
   const [summary, setSummary] = useState<AnalyticsSummaryDTO | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!user) return;
-    void fetchAnalyticsSummary()
-      .then(setSummary)
-      .catch((err) => setErrorMsg(describePlatformError(err)));
+  const load = useCallback(async () => {
+    if (!user) {
+      setSummary(null);
+      setErrorMsg(null);
+      return;
+    }
+    setErrorMsg(null);
+    try {
+      setSummary(await fetchAnalyticsSummary());
+    } catch (err) {
+      setErrorMsg(describePlatformError(err));
+    }
   }, [user]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   return (
     <div className="space-y-5">
       <Card padding="lg" className="border-t-4 border-t-navy-900">
         <div className="flex flex-wrap items-center gap-2 mb-2">
-          <Badge tone="olive">Phase 17</Badge>
-          <Badge tone="navy">Real Data Only</Badge>
+          <Badge tone="navy">Analytics</Badge>
+          <Badge tone="olive">Real Data Only</Badge>
           <BarChart3 className="h-4 w-4 text-navy-900" aria-hidden="true" />
         </div>
         <CardHeader title="Performance Analytics" subtitle="Honest counts aggregated directly from your stored activity (zero fabricated scores)." />
@@ -32,7 +43,14 @@ export function AnalyticsPage() {
             Please <Link to="/auth/login" className="font-semibold underline">sign in</Link> to view your personal analytics.
           </Alert>
         ) : null}
-        {errorMsg ? <Alert tone="error" className="mt-3">{errorMsg}</Alert> : null}
+        {errorMsg ? (
+          <Alert tone="error" className="mt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{errorMsg}</span>
+              <Button variant="outline" size="sm" onClick={() => void load()}>Retry</Button>
+            </div>
+          </Alert>
+        ) : null}
       </Card>
 
       {summary ? (
@@ -56,8 +74,14 @@ export function AnalyticsPage() {
             </Card>
             <Card>
               <p className="text-xs text-slate-500">Written Mock Accuracy</p>
-              <p className="text-2xl font-bold text-slate-500">{summary.writtenMockAccuracyPct ?? 'N/A'}</p>
-              <p className="text-xs text-slate-500 mt-1">No live mock aggregation linked yet</p>
+              <p className="text-2xl font-bold text-navy-900">
+                {summary.writtenMockAccuracyPct !== null ? `${summary.writtenMockAccuracyPct}%` : 'N/A'}
+              </p>
+              <p className="text-xs text-slate-600 mt-1">
+                {summary.writtenMockAttempts !== null && summary.writtenMockAttempts > 0
+                  ? `From ${summary.writtenMockAttempts} submitted mock test${summary.writtenMockAttempts === 1 ? '' : 's'}`
+                  : 'No submitted mock tests yet'}
+              </p>
             </Card>
           </div>
 

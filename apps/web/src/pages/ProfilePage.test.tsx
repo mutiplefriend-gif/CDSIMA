@@ -45,6 +45,13 @@ describe('ProfilePage', () => {
       if (url.includes('/api/auth/me')) {
         return new Response(JSON.stringify({ user: MOCK_USER }), { status: 200 });
       }
+      if (url.includes('/api/users/profile/document-checklist') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as { checklist: Record<string, boolean> };
+        return new Response(
+          JSON.stringify({ documentChecklist: body.checklist }),
+          { status: 200 },
+        );
+      }
       if (url.includes('/api/users/profile') && (!init?.method || init.method === 'GET')) {
         return new Response(JSON.stringify({ profile: MOCK_PROFILE }), { status: 200 });
       }
@@ -62,7 +69,7 @@ describe('ProfilePage', () => {
     });
 
     render(
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter>
         <ThemeProvider>
           <AuthProvider>
             <ProfilePage />
@@ -101,12 +108,18 @@ describe('ProfilePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update Password' }));
     expect(await screen.findByText('Password updated successfully.')).toBeInTheDocument();
 
-    // Checklist toggles & stores locally
+    // Checklist toggles & persists via authenticated MongoDB API (not localStorage)
     const docBtn = screen.getByRole('button', { name: /Valid Photo ID/i });
     fireEvent.click(docBtn);
     await waitFor(() => {
       expect(screen.getByText(/1 of 7 items checked/i)).toBeInTheDocument();
     });
-    expect(window.localStorage.getItem('cdsima_doc_checklist_v1')).toContain('"photo-id":true');
+    const checklistCall = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).includes('/api/users/profile/document-checklist') && init?.method === 'PUT',
+    );
+    expect(checklistCall).toBeTruthy();
+    expect(String(checklistCall?.[1]?.body)).toContain('"photo-id":true');
+    expect(window.localStorage.getItem('cdsima_doc_checklist_v1_u-1')).toBeNull();
   });
 });

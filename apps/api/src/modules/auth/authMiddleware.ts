@@ -9,7 +9,16 @@ export interface AuthenticatedRequest extends Request {
   sessionId?: string;
 }
 
+function normalizeOrigin(value: string): string | null {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+}
+
 export function createCsrfOriginGuard(allowedOrigin: string) {
+  const normalizedAllowed = normalizeOrigin(allowedOrigin) ?? allowedOrigin.replace(/\/+$/, '');
   return (req: Request, _res: Response, next: NextFunction): void => {
     const method = req.method.toUpperCase();
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
@@ -17,9 +26,22 @@ export function createCsrfOriginGuard(allowedOrigin: string) {
       return;
     }
     const origin = req.headers.origin;
-    if (origin && origin !== allowedOrigin) {
-      next(new AppError(403, 'CSRF_ORIGIN_MISMATCH', 'Request origin is not permitted.'));
+    if (origin) {
+      const normalizedOrigin = normalizeOrigin(origin);
+      if (normalizedOrigin !== normalizedAllowed) {
+        next(new AppError(403, 'CSRF_ORIGIN_MISMATCH', 'Request origin is not permitted.'));
+        return;
+      }
+      next();
       return;
+    }
+    const referer = req.headers.referer;
+    if (referer) {
+      const refererOrigin = normalizeOrigin(referer);
+      if (refererOrigin !== normalizedAllowed) {
+        next(new AppError(403, 'CSRF_ORIGIN_MISMATCH', 'Request referer is not permitted.'));
+        return;
+      }
     }
     next();
   };

@@ -7,12 +7,15 @@ import { createRequireAuth, type AuthenticatedRequest } from './authMiddleware.j
 import { hashPassword, verifyPassword } from './password.js';
 import {
   clearSessionCookie,
+  extractSessionIdFromRequest,
   generateSessionId,
   SESSION_TTL_MS,
   setSessionCookie,
   signSessionId,
   type SessionStore,
 } from './session.js';
+
+const DUMMY_PASSWORD_HASH = `scrypt:${'0'.repeat(32)}:${'0'.repeat(128)}`;
 
 export interface AuthRouterDeps {
   authRepo: AuthRepository;
@@ -22,9 +25,9 @@ export interface AuthRouterDeps {
   dbAvailable?: () => Promise<boolean>;
 }
 
-function formatZodIssues(issues: Array<{ path: (string | number)[]; message: string }>) {
+function formatZodIssues(issues: Array<{ path: readonly PropertyKey[]; message: string }>) {
   return issues.map((issue) => ({
-    field: issue.path.join('.'),
+    field: issue.path.map(String).join('.'),
     message: issue.message,
   }));
 }
@@ -53,7 +56,15 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
     },
   });
 
-  async function issueSession(res: Response, userId: string): Promise<void> {
+  async function issueSession(
+    req: AuthenticatedRequest,
+    res: Response,
+    userId: string,
+  ): Promise<void> {
+    const previousSessionId = extractSessionIdFromRequest(req, deps.sessionSecret);
+    if (previousSessionId) {
+      await deps.sessionStore.destroy(previousSessionId);
+    }
     const sessionId = generateSessionId();
     const now = new Date();
     const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
@@ -97,7 +108,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         role: 'aspirant',
       });
 
-      await issueSession(res, user.id);
+      await issueSession(req, res, user.id);
       res.status(201).json({ user });
     } catch (err) {
       next(handleDbError(err) ?? err);
@@ -121,6 +132,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
 
       const user = await deps.authRepo.findByEmail(parsed.data.email);
       if (!user || !user.isActive) {
+        await verifyPassword(parsed.data.password, DUMMY_PASSWORD_HASH);
         next(new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.'));
         return;
       }
@@ -132,7 +144,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       }
 
       await deps.authRepo.updateLastLogin(user.id);
-      await issueSession(res, user.id);
+      await issueSession(req, res, user.id);
       res.status(200).json({
         user: {
           id: user.id,

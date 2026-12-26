@@ -99,7 +99,7 @@ export function SearchPage() {
       <Card>
         <CardHeader
           title="Global Syllabus & Module Search"
-          subtitle="Live MongoDB search across curriculum, questions, mock tests, SSB tasks, fitness guides, resources, and platform modules."
+          subtitle="Search across curriculum, questions, mock tests, SSB tasks, fitness guides, resources, and platform modules."
         />
         <form onSubmit={onSubmit} className="space-y-3">
           <div className="flex flex-col sm:flex-row gap-3">
@@ -146,7 +146,7 @@ export function SearchPage() {
           {!loading && dbResults.length === 0 ? (
             <EmptyState
               title="No matching database records"
-              description={`No indexed MongoDB content matched "${initialQuery}" in this category.`}
+              description={`No indexed content matched "${initialQuery}" in this category.`}
             />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -182,7 +182,7 @@ export function SearchPage() {
               <Card key={item.id}>
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="font-semibold text-navy-900">{item.label}</h3>
-                  <Badge tone="neutral">{item.plannedPhase}</Badge>
+                  <Badge tone="neutral">{item.officialClassification}</Badge>
                 </div>
                 <p className="mt-1.5 text-sm text-slate-600">{item.description}</p>
                 <Link to={item.path} className="mt-3 inline-block text-sm font-medium text-navy-700 hover:underline">

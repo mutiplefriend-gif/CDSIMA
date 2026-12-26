@@ -45,8 +45,8 @@ function extractUuidParam(raw: string | string[] | undefined, name: string): str
   return trimmed;
 }
 
-function formatIssues(issues: Array<{ path: (string | number)[]; message: string }>) {
-  return issues.map((issue) => ({ field: issue.path.join('.'), message: issue.message }));
+function formatIssues(issues: Array<{ path: readonly PropertyKey[]; message: string }>) {
+  return issues.map((issue) => ({ field: issue.path.map(String).join('.'), message: issue.message }));
 }
 
 export function createSsbRouter(deps: SsbRouterDeps): Router {

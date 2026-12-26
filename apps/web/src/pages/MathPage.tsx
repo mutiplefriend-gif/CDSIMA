@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   MATH_BRANCHES,
@@ -7,6 +7,7 @@ import {
   type MathBranchId,
 } from '@cdsima/shared';
 import { BookOpen, CheckCircle2, Clock } from 'lucide-react';
+import { useAuth } from '../features/auth/AuthContext.js';
 import {
   AUTHORED_MATH_CHAPTERS,
   findAuthoredMathChapter,
@@ -14,11 +15,16 @@ import {
 } from '../features/math/chapters/index.js';
 import { MathChapterView } from '../features/math/MathChapterView.js';
 import { MathTestRunner } from '../features/math/MathTestRunner.js';
+import {
+  fetchStudyProgress,
+  migrateStudySubject,
+  updateStudyChapter,
+} from '../features/study/studyApi.js';
 import { Alert, Badge, Button, Card, CardHeader } from '../components/ui/index.js';
 
 const REVISED_STORAGE_KEY = 'cdsima_math_revised_v1';
 
-function loadRevised(): Record<string, boolean> {
+function loadGuestRevised(): Record<string, boolean> {
   try {
     const raw = window.localStorage.getItem(REVISED_STORAGE_KEY);
     return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
@@ -27,24 +33,94 @@ function loadRevised(): Record<string, boolean> {
   }
 }
 
+function saveGuestRevised(next: Record<string, boolean>) {
+  try {
+    window.localStorage.setItem(REVISED_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+function clearGuestRevised() {
+  try {
+    window.localStorage.removeItem(REVISED_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
 export function MathPage() {
   const { section } = useParams<{ section?: string }>();
-  const [revisedMap, setRevisedMap] = useState<Record<string, boolean>>(() => loadRevised());
+  const { user } = useAuth();
+  const userId = user?.id;
+  const isAuthenticated = Boolean(userId);
+  const [revisedMap, setRevisedMap] = useState<Record<string, boolean>>(() =>
+    isAuthenticated ? {} : loadGuestRevised(),
+  );
   const [activeFilter, setActiveFilter] = useState<MathBranchId | 'all'>('all');
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const loadServerProgress = useCallback(async () => {
+    if (!isAuthenticated || !userId) {
+      setRevisedMap(loadGuestRevised());
+      setSyncStatus('idle');
+      setSyncError(null);
+      return;
+    }
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const guestData = loadGuestRevised();
+      const guestChapters = Object.entries(guestData)
+        .filter(([, val]) => Boolean(val))
+        .map(([chapterSlug]) => ({ chapterSlug, isRevised: true }));
+      if (guestChapters.length > 0) {
+        await migrateStudySubject('mathematics', {
+          chapters: guestChapters,
+          weakBranches: [],
+          vocabItems: [],
+        });
+        clearGuestRevised();
+      }
+
+      const data = await fetchStudyProgress('mathematics');
+      const nextMap: Record<string, boolean> = {};
+      for (const ch of data.chapters) {
+        if (ch.isRevised) nextMap[ch.chapterSlug] = true;
+      }
+      setRevisedMap(nextMap);
+      setSyncStatus('synced');
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Unable to sync Mathematics progress.');
+    }
+  }, [isAuthenticated, userId]);
+
+  useEffect(() => {
+    void loadServerProgress();
+  }, [loadServerProgress]);
 
   const stats = useMemo(() => getMathInventoryStats(), []);
   const mixedQuestions = useMemo(() => getMixedTopicMathTest(), []);
 
   function toggleRevised(slug: string) {
+    const nextVal = !revisedMap[slug];
     setRevisedMap((prev) => {
-      const next = { ...prev, [slug]: !prev[slug] };
-      try {
-        window.localStorage.setItem(REVISED_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors gracefully
+      const next = { ...prev, [slug]: nextVal };
+      if (!isAuthenticated) {
+        saveGuestRevised(next);
       }
       return next;
     });
+    if (isAuthenticated) {
+      setSyncError(null);
+      void updateStudyChapter('mathematics', slug, { isRevised: nextVal }).catch((err) => {
+        setSyncError(
+          err instanceof Error ? err.message : 'Failed to save Mathematics progress to server.',
+        );
+      });
+    }
   }
 
   // Render full 20-part chapter if section matches an authored chapter slug
@@ -146,9 +222,23 @@ export function MathPage() {
             {stats.authoredChapters} / {stats.totalChapters} Chapters Authored
           </Badge>
           <Badge tone="neutral">
-            Revised: {revisedCount} / {stats.authoredChapters} (local browser)
+            Revised: {revisedCount} / {stats.authoredChapters}
           </Badge>
+          {syncStatus === 'synced' ? <Badge tone="olive">Account Synced</Badge> : null}
+          {syncStatus === 'syncing' ? <Badge tone="neutral">Syncing…</Badge> : null}
         </div>
+        {syncError ? (
+          <Alert tone="error" title="Sync Notice" className="mb-3">
+            {syncError}{' '}
+            <button
+              type="button"
+              className="underline font-semibold"
+              onClick={() => void loadServerProgress()}
+            >
+              Retry sync
+            </button>
+          </Alert>
+        ) : null}
         <h1 className="text-2xl sm:text-3xl font-bold text-navy-900">
           CDS Elementary Mathematics Academy
         </h1>

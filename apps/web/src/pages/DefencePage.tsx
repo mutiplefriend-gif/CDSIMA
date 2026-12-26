@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   DEFENCE_CHAPTER_INVENTORY,
@@ -10,8 +10,10 @@ import {
   getDefenceInventoryStats,
   type AttemptScoreSummary,
   type DefenceServiceScope,
+  type DefenceStudentProgressDTO,
 } from '@cdsima/shared';
 import { Bookmark, BookOpen, CheckCircle2, Clock, ExternalLink } from 'lucide-react';
+import { useAuth } from '../features/auth/AuthContext.js';
 import {
   AUTHORED_DEFENCE_CHAPTERS,
   findAuthoredDefenceChapter,
@@ -25,6 +27,10 @@ const DEF_REV_KEY = 'cdsima_defence_revised_v1';
 const DEF_BM_KEY = 'cdsima_defence_bookmarks_v1';
 const DEF_NOTES_KEY = 'cdsima_defence_notes_v1';
 const DEF_SCORES_KEY = 'cdsima_defence_scores_v1';
+
+function scopedKey(base: string, userId?: string): string {
+  return userId ? `${base}_${userId}` : `${base}_guest`;
+}
 
 function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -45,18 +51,115 @@ function saveJson(key: string, value: unknown) {
 
 export function DefencePage() {
   const { section } = useParams<{ section?: string }>();
-  const [revisedMap, setRevisedMap] = useState<Record<string, boolean>>(() =>
-    loadJson(DEF_REV_KEY, {}),
-  );
-  const [bookmarkMap, setBookmarkMap] = useState<Record<string, boolean>>(() =>
-    loadJson(DEF_BM_KEY, {}),
-  );
-  const [notesMap, setNotesMap] = useState<Record<string, string>>(() =>
-    loadJson(DEF_NOTES_KEY, {}),
-  );
-  const [scoresMap, setScoresMap] = useState<Record<string, number>>(() =>
-    loadJson(DEF_SCORES_KEY, {}),
-  );
+  const { user } = useAuth();
+  const userId = user?.id;
+  const isAuthenticated = Boolean(userId);
+
+  const [revisedMap, setRevisedMap] = useState<Record<string, boolean>>({});
+  const [bookmarkMap, setBookmarkMap] = useState<Record<string, boolean>>({});
+  const [notesMap, setNotesMap] = useState<Record<string, string>>({});
+  const [scoresMap, setScoresMap] = useState<Record<string, number>>({});
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  // Load user-scoped local cache on user switch, then overwrite with authoritative MongoDB state if authenticated
+  useEffect(() => {
+    setRevisedMap(loadJson(scopedKey(DEF_REV_KEY, userId), {}));
+    setBookmarkMap(loadJson(scopedKey(DEF_BM_KEY, userId), {}));
+    setNotesMap(loadJson(scopedKey(DEF_NOTES_KEY, userId), {}));
+    setScoresMap(loadJson(scopedKey(DEF_SCORES_KEY, userId), {}));
+    setSyncError(null);
+  }, [userId]);
+
+  const loadServerProgress = useCallback(async () => {
+    if (!isAuthenticated || !userId) {
+      setSyncStatus('idle');
+      return;
+    }
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      // Safe non-overwriting guest-to-account migration (clears guest keys only AFTER server succeeds)
+      const gRev = loadJson<Record<string, boolean>>(scopedKey(DEF_REV_KEY, undefined), {});
+      const gBm = loadJson<Record<string, boolean>>(scopedKey(DEF_BM_KEY, undefined), {});
+      const gNotes = loadJson<Record<string, string>>(scopedKey(DEF_NOTES_KEY, undefined), {});
+      const gScores = loadJson<Record<string, number>>(scopedKey(DEF_SCORES_KEY, undefined), {});
+      const gSlugs = new Set([
+        ...Object.keys(gRev),
+        ...Object.keys(gBm),
+        ...Object.keys(gNotes),
+        ...Object.keys(gScores),
+      ]);
+      const guestChapters = [...gSlugs]
+        .filter(
+          (slug) =>
+            Boolean(gRev[slug]) ||
+            Boolean(gBm[slug]) ||
+            Boolean(gNotes[slug]?.trim()) ||
+            typeof gScores[slug] === 'number',
+        )
+        .map((chapterSlug) => ({
+          chapterSlug,
+          isRevised: Boolean(gRev[chapterSlug]),
+          isBookmarked: Boolean(gBm[chapterSlug]),
+          noteText: gNotes[chapterSlug]?.trim() ? gNotes[chapterSlug] : null,
+          lastAccuracyPct: typeof gScores[chapterSlug] === 'number' ? gScores[chapterSlug] : null,
+        }));
+
+      if (guestChapters.length > 0) {
+        const migRes = await fetch('/api/defence/migrate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ chapters: guestChapters }),
+        });
+        if (migRes.ok) {
+          try {
+            window.localStorage.removeItem(scopedKey(DEF_REV_KEY, undefined));
+            window.localStorage.removeItem(scopedKey(DEF_BM_KEY, undefined));
+            window.localStorage.removeItem(scopedKey(DEF_NOTES_KEY, undefined));
+            window.localStorage.removeItem(scopedKey(DEF_SCORES_KEY, undefined));
+          } catch {
+            // Ignore cleanup errors
+          }
+        }
+      }
+
+      const res = await fetch('/api/defence/progress', { credentials: 'include' });
+      if (!res.ok) {
+        setSyncStatus('error');
+        setSyncError('Unable to sync Defence progress with the server.');
+        return;
+      }
+      const data = (await res.json()) as DefenceStudentProgressDTO;
+      const nextRev: Record<string, boolean> = {};
+      const nextBm: Record<string, boolean> = {};
+      const nextNotes: Record<string, string> = {};
+      const nextScores: Record<string, number> = {};
+      for (const ch of data.chapters) {
+        if (ch.isRevised) nextRev[ch.chapterSlug] = true;
+        if (ch.isBookmarked) nextBm[ch.chapterSlug] = true;
+        if (ch.noteText) nextNotes[ch.chapterSlug] = ch.noteText;
+        if (ch.lastAccuracyPct !== null) nextScores[ch.chapterSlug] = ch.lastAccuracyPct;
+      }
+      setRevisedMap(nextRev);
+      setBookmarkMap(nextBm);
+      setNotesMap(nextNotes);
+      setScoresMap(nextScores);
+      saveJson(scopedKey(DEF_REV_KEY, userId), nextRev);
+      saveJson(scopedKey(DEF_BM_KEY, userId), nextBm);
+      saveJson(scopedKey(DEF_NOTES_KEY, userId), nextNotes);
+      saveJson(scopedKey(DEF_SCORES_KEY, userId), nextScores);
+      setSyncStatus('synced');
+    } catch {
+      setSyncStatus('error');
+      setSyncError('Network error while syncing Defence progress.');
+    }
+  }, [isAuthenticated, userId]);
+
+  useEffect(() => {
+    void loadServerProgress();
+  }, [loadServerProgress]);
 
   const [serviceFilter, setServiceFilter] = useState<DefenceServiceScope | 'all'>('all');
   const [search, setSearch] = useState('');
@@ -67,35 +170,103 @@ export function DefencePage() {
   const allQuestions = useMemo(() => getAllDefenceQuestions(), []);
 
   function toggleRevised(slug: string) {
+    const nextVal = !revisedMap[slug];
     setRevisedMap((prev) => {
-      const next = { ...prev, [slug]: !prev[slug] };
-      saveJson(DEF_REV_KEY, next);
+      const next = { ...prev, [slug]: nextVal };
+      saveJson(scopedKey(DEF_REV_KEY, userId), next);
       return next;
     });
+    if (isAuthenticated) {
+      void fetch(`/api/defence/chapters/${encodeURIComponent(slug)}/completion`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ isRevised: nextVal }),
+      }).then((res) => {
+        if (!res.ok) setSyncError('Failed to save chapter completion to server.');
+      }).catch(() => {
+        setSyncError('Network error while saving chapter completion.');
+      });
+    }
   }
 
   function toggleBookmark(slug: string) {
+    const nextVal = !bookmarkMap[slug];
     setBookmarkMap((prev) => {
-      const next = { ...prev, [slug]: !prev[slug] };
-      saveJson(DEF_BM_KEY, next);
+      const next = { ...prev, [slug]: nextVal };
+      saveJson(scopedKey(DEF_BM_KEY, userId), next);
       return next;
     });
+    if (isAuthenticated) {
+      void fetch(`/api/defence/chapters/${encodeURIComponent(slug)}/bookmark`, {
+        method: nextVal ? 'POST' : 'DELETE',
+        credentials: 'include',
+      }).then((res) => {
+        if (!res.ok) setSyncError('Failed to save bookmark to server.');
+      }).catch(() => {
+        setSyncError('Network error while saving bookmark.');
+      });
+    }
   }
 
   function saveNote(slug: string, text: string) {
     setNotesMap((prev) => {
       const next = { ...prev, [slug]: text };
-      saveJson(DEF_NOTES_KEY, next);
+      saveJson(scopedKey(DEF_NOTES_KEY, userId), next);
       return next;
     });
+    if (isAuthenticated) {
+      const trimmed = text.trim();
+      void fetch(`/api/defence/chapters/${encodeURIComponent(slug)}/note`, {
+        method: trimmed ? 'PUT' : 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: trimmed ? JSON.stringify({ noteText: trimmed }) : undefined,
+      }).then((res) => {
+        if (!res.ok) setSyncError('Failed to save personal note to server.');
+      }).catch(() => {
+        setSyncError('Network error while saving personal note.');
+      });
+    }
   }
 
-  function recordScore(slug: string, summary: AttemptScoreSummary) {
+  function recordScore(
+    slug: string,
+    summary: AttemptScoreSummary,
+    selectedMap?: Record<string, 'A' | 'B' | 'C' | 'D' | null>,
+  ) {
     setScoresMap((prev) => {
       const next = { ...prev, [slug]: summary.accuracyPct };
-      saveJson(DEF_SCORES_KEY, next);
+      saveJson(scopedKey(DEF_SCORES_KEY, userId), next);
       return next;
     });
+    if (isAuthenticated) {
+      void fetch('/api/defence/attempts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          chapterSlug: slug,
+          totalQuestions: summary.totalQuestions,
+          attemptedCount: summary.attemptedCount,
+          correctCount: summary.correctCount,
+          incorrectCount: summary.incorrectCount,
+          unattemptedCount: summary.unattemptedCount,
+          rawScore: summary.rawScore,
+          maxScore: summary.maxScore,
+          accuracyPct: summary.accuracyPct,
+          answers: summary.perQuestion.map((p) => ({
+            questionId: p.questionId,
+            selectedOption: selectedMap?.[p.questionId] ?? null,
+            isCorrect: p.outcome === 'unattempted' ? null : p.outcome === 'correct',
+          })),
+        }),
+      }).then((res) => {
+        if (!res.ok) setSyncError('Failed to save quiz attempt to server.');
+      }).catch(() => {
+        setSyncError('Network error while saving quiz attempt.');
+      });
+    }
   }
 
   if (section) {
@@ -276,7 +447,7 @@ export function DefencePage() {
           <DefenceTestRunner
             title={`Comprehensive Defence Knowledge Quiz (${allQuestions.length} Qs)`}
             questions={allQuestions}
-            onEvaluated={(s) => recordScore('defence-full-quiz', s)}
+            onEvaluated={(s, sel) => recordScore('defence-full-quiz', s, sel)}
           />
         </div>
       );
@@ -301,12 +472,22 @@ export function DefencePage() {
       <Card padding="lg" className="border-t-4 border-t-navy-900">
         <div className="flex flex-wrap gap-2 mb-2">
           <Badge tone="navy">{stats.authoredChapters} Dedicated 20-Part Chapters</Badge>
-          <Badge tone="olive">+ {stats.linkedPhase9Chapters} Linked Phase 9 GK Chapters</Badge>
+          <Badge tone="olive">+ {stats.linkedPhase9Chapters} Linked GK Chapters</Badge>
           <Badge tone="neutral">100 Original Practice Qs</Badge>
           <Badge tone="neutral">Revised: {revisedCount}/{stats.totalChapters}</Badge>
           <Badge tone="neutral">Bookmarked: {bookmarkedCount}</Badge>
           {weakCount > 0 ? <Badge tone="saffron">Weak Tests: {weakCount}</Badge> : null}
+          {syncStatus === 'synced' ? <Badge tone="olive">Account Synced</Badge> : null}
+          {syncStatus === 'syncing' ? <Badge tone="neutral">Syncing…</Badge> : null}
         </div>
+        {syncError ? (
+          <Alert tone="error" title="Sync Notice" className="mb-3">
+            {syncError}{' '}
+            <button type="button" className="underline font-semibold" onClick={() => void loadServerProgress()}>
+              Retry sync
+            </button>
+          </Alert>
+        ) : null}
         <h1 className="text-2xl sm:text-3xl font-bold text-navy-900">
           CDS Defence Knowledge Academy
         </h1>
@@ -327,7 +508,7 @@ export function DefencePage() {
         </div>
       </Card>
 
-      <Alert tone="info" title="Reused Phase 9 GK Defence Chapters (Zero Duplication)">
+      <Alert tone="info" title="Linked GK Defence Chapters">
         <div className="flex flex-wrap gap-3 mt-1 text-xs">
           {EXISTING_GK_DEFENCE_LINKS.map((link) => (
             <Link key={link.syllabusCode} to={link.path} className="underline font-medium text-navy-900">

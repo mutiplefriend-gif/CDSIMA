@@ -48,6 +48,7 @@ import {
   PlannerRoutineModel,
   PlatformResourceModel,
   PpdtAttemptModel,
+  TestResultModel,
   PsychologyAttemptModel,
   RevisionItemModel,
   RunLogModel,
@@ -1502,6 +1503,7 @@ export class MongoPlatformRepository implements PlatformRepository {
       gtoObstacleLogs,
       interviewAttempts,
       unreadNotifications,
+      mockResults,
     ] = await Promise.all([
       StudyTaskModel.countDocuments({ userId }).exec(),
       StudyTaskModel.countDocuments({ userId, status: 'completed' }).exec(),
@@ -1517,7 +1519,15 @@ export class MongoPlatformRepository implements PlatformRepository {
       GtoObstacleLogModel.countDocuments({ userId }).exec(),
       InterviewAttemptModel.countDocuments({ userId }).exec(),
       NotificationModel.countDocuments({ userId, isRead: false, isDismissed: false }).exec(),
+      TestResultModel.find({ userId }).select('correctCount attemptedCount').lean().exec(),
     ]);
+
+    const totalMockAttempted = mockResults.reduce((sum, r) => sum + r.attemptedCount, 0);
+    const totalMockCorrect = mockResults.reduce((sum, r) => sum + r.correctCount, 0);
+    const writtenMockAccuracyPct =
+      totalMockAttempted > 0
+        ? Math.round(((totalMockCorrect / totalMockAttempted) * 100 + Number.EPSILON) * 100) / 100
+        : null;
 
     return {
       disclaimer:
@@ -1547,8 +1557,8 @@ export class MongoPlatformRepository implements PlatformRepository {
         gtoObstacleLogs,
         interviewAttempts,
       },
-      writtenMockAttempts: null,
-      writtenMockAccuracyPct: null,
+      writtenMockAttempts: mockResults.length,
+      writtenMockAccuracyPct,
       unreadNotifications,
     };
   }

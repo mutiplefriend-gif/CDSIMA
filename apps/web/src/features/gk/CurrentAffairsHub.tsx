@@ -1,10 +1,18 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   CURRENT_AFFAIRS_CATEGORIES,
   type CurrentAffairsCategory,
   type CurrentAffairsEntry,
 } from '@cdsima/shared';
 import { Bookmark, ExternalLink, Plus, Trash2 } from 'lucide-react';
+import { useAuth } from '../auth/AuthContext.js';
+import {
+  createCaPersonalEntry,
+  deleteCaPersonalEntry,
+  fetchCaPersonalOverview,
+  migrateCaPersonalData,
+  upsertCaUserState,
+} from '../currentAffairs/caPersonalApi.js';
 import {
   CURRENT_AFFAIRS_LAST_VERIFIED,
   VERIFIED_SEED_CURRENT_AFFAIRS,
@@ -47,15 +55,113 @@ function getLast12Months(referenceIso: string): string[] {
 }
 
 export function CurrentAffairsHub() {
+  const { user } = useAuth();
+  const userId = user?.id;
+  const isAuthenticated = Boolean(userId);
   const [customEntries, setCustomEntries] = useState<CurrentAffairsEntry[]>(() =>
-    loadJson(CA_CUSTOM_KEY, []),
+    isAuthenticated ? [] : loadJson(CA_CUSTOM_KEY, []),
   );
   const [bookmarks, setBookmarks] = useState<Record<string, boolean>>(() =>
-    loadJson(CA_BOOKMARKS_KEY, {}),
+    isAuthenticated ? {} : loadJson(CA_BOOKMARKS_KEY, {}),
   );
   const [statuses, setStatuses] = useState<Record<string, RevisionState>>(() =>
-    loadJson(CA_STATUS_KEY, {}),
+    isAuthenticated ? {} : loadJson(CA_STATUS_KEY, {}),
   );
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+
+  const loadHubData = useCallback(async () => {
+    if (!isAuthenticated || !userId) {
+      setCustomEntries(loadJson(CA_CUSTOM_KEY, []));
+      setBookmarks(loadJson(CA_BOOKMARKS_KEY, {}));
+      setStatuses(loadJson(CA_STATUS_KEY, {}));
+      setSyncStatus('idle');
+      setSyncError(null);
+      return;
+    }
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const gEntries = loadJson<CurrentAffairsEntry[]>(CA_CUSTOM_KEY, []);
+      const gBm = loadJson<Record<string, boolean>>(CA_BOOKMARKS_KEY, {});
+      const gSt = loadJson<Record<string, RevisionState>>(CA_STATUS_KEY, {});
+      const keys = new Set([...Object.keys(gBm), ...Object.keys(gSt)]);
+      const statesPayload = [...keys]
+        .filter((k) => Boolean(gBm[k]) || (gSt[k] && gSt[k] !== 'new'))
+        .map((entryKey) => ({
+          entryKey,
+          isBookmarked: Boolean(gBm[entryKey]),
+          revisionStatus: gSt[entryKey] ?? 'new',
+          scope: 'gk_hub' as const,
+        }));
+      const entriesPayload = gEntries
+        .filter((e) => e.title && e.eventDate && /^https:\/\/.+/i.test(e.sourceUrl))
+        .map((e) => ({
+          clientId: e.id,
+          title: e.title,
+          category: e.category,
+          eventDate: e.eventDate,
+          locationOrInstitution: e.sourceName,
+          sourceName: e.sourceName,
+          sourceInstitution: e.sourceName,
+          sourceUrl: e.sourceUrl,
+          verificationStatus: e.verificationStatus === 'developing' ? ('developing' as const) : ('verified' as const),
+          detailedExplanation: e.summary,
+          background: '',
+          cdsImportanceReason: '',
+          scope: 'gk_hub' as const,
+        }));
+
+      if (statesPayload.length > 0 || entriesPayload.length > 0) {
+        await migrateCaPersonalData({
+          states: statesPayload,
+          personalEntries: entriesPayload,
+        });
+        try {
+          window.localStorage.removeItem(CA_CUSTOM_KEY);
+          window.localStorage.removeItem(CA_BOOKMARKS_KEY);
+          window.localStorage.removeItem(CA_STATUS_KEY);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+
+      const overview = await fetchCaPersonalOverview();
+      const nextBm: Record<string, boolean> = {};
+      const nextSt: Record<string, RevisionState> = {};
+      for (const s of overview.states) {
+        if (s.isBookmarked) nextBm[s.entryKey] = true;
+        if (s.revisionStatus) nextSt[s.entryKey] = s.revisionStatus;
+      }
+      const mapped: CurrentAffairsEntry[] = overview.personalEntries
+        .filter((e) => e.scope === 'gk_hub')
+        .map((e) => ({
+          id: e.id,
+          title: e.title,
+          category: e.category,
+          monthKey: e.monthKey,
+          eventDate: e.eventDate,
+          publicationDate: e.eventDate,
+          sourceName: e.sourceName,
+          sourceUrl: e.sourceUrl,
+          verificationStatus: e.verificationStatus === 'developing' ? 'developing' : 'verified',
+          summary: e.detailedExplanation,
+          keyFacts: [e.detailedExplanation],
+          origin: 'user_verified_manual',
+        }));
+      setBookmarks(nextBm);
+      setStatuses(nextSt);
+      setCustomEntries(mapped);
+      setSyncStatus('synced');
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Unable to sync GK Current Affairs Hub.');
+    }
+  }, [isAuthenticated, userId]);
+
+  useEffect(() => {
+    void loadHubData();
+  }, [loadHubData]);
 
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -118,19 +224,32 @@ export function CurrentAffairsHub() {
   );
 
   function toggleBookmark(id: string) {
+    const nextVal = !bookmarks[id];
     setBookmarks((prev) => {
-      const next = { ...prev, [id]: !prev[id] };
-      saveJson(CA_BOOKMARKS_KEY, next);
+      const next = { ...prev, [id]: nextVal };
+      if (!isAuthenticated) saveJson(CA_BOOKMARKS_KEY, next);
       return next;
     });
+    if (isAuthenticated) {
+      setSyncError(null);
+      void upsertCaUserState(id, { isBookmarked: nextVal, scope: 'gk_hub' }).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to save bookmark.');
+      });
+    }
   }
 
   function setStatus(id: string, status: RevisionState) {
     setStatuses((prev) => {
       const next = { ...prev, [id]: status };
-      saveJson(CA_STATUS_KEY, next);
+      if (!isAuthenticated) saveJson(CA_STATUS_KEY, next);
       return next;
     });
+    if (isAuthenticated) {
+      setSyncError(null);
+      void upsertCaUserState(id, { revisionStatus: status, scope: 'gk_hub' }).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to save revision status.');
+      });
+    }
   }
 
   function handleAddEntry(e: FormEvent) {
@@ -167,7 +286,34 @@ export function CurrentAffairsHub() {
 
     const next = [entry, ...customEntries];
     setCustomEntries(next);
-    saveJson(CA_CUSTOM_KEY, next);
+    if (isAuthenticated) {
+      setSyncError(null);
+      void createCaPersonalEntry({
+        clientId: entry.id,
+        title: entry.title,
+        category: entry.category,
+        eventDate: entry.eventDate,
+        locationOrInstitution: entry.sourceName,
+        sourceName: entry.sourceName,
+        sourceInstitution: entry.sourceName,
+        sourceUrl: entry.sourceUrl,
+        verificationStatus: entry.verificationStatus,
+        detailedExplanation: entry.summary,
+        background: '',
+        cdsImportanceReason: '',
+        scope: 'gk_hub',
+      })
+        .then((res) => {
+          setCustomEntries((prev) =>
+            prev.map((item) => (item.id === entry.id ? { ...item, id: res.entry.id } : item)),
+          );
+        })
+        .catch((err) => {
+          setSyncError(err instanceof Error ? err.message : 'Failed to save manual entry to server.');
+        });
+    } else {
+      saveJson(CA_CUSTOM_KEY, next);
+    }
     setTitle('');
     setEventDate('');
     setSourceName('');
@@ -178,7 +324,14 @@ export function CurrentAffairsHub() {
   function deleteManual(id: string) {
     const next = customEntries.filter((e) => e.id !== id);
     setCustomEntries(next);
-    saveJson(CA_CUSTOM_KEY, next);
+    if (isAuthenticated) {
+      setSyncError(null);
+      void deleteCaPersonalEntry(id).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to delete entry from server.');
+      });
+    } else {
+      saveJson(CA_CUSTOM_KEY, next);
+    }
   }
 
   return (
@@ -198,9 +351,24 @@ export function CurrentAffairsHub() {
         <Alert tone="warning" title="Local Static Database — Not a Live News Feed" className="mt-4">
           No external news API is connected. This hub seeds only previously verified UPSC portal
           references ({VERIFIED_SEED_CURRENT_AFFAIRS.length} entries) and never fabricates news,
-          appointments, rankings, or statistics. Add manually verified PIB/official updates below
-          (saved locally in browser <code>localStorage</code>).
+          appointments, rankings, or statistics.{' '}
+          {isAuthenticated
+            ? 'Your manual entries, bookmarks, and revision status are synced to your account in MongoDB.'
+            : 'Sign in to sync manual entries, bookmarks, and revision status across devices (guests save locally).'}
         </Alert>
+        {syncStatus === 'synced' ? (
+          <div className="mt-2">
+            <Badge tone="olive">Account Synced</Badge>
+          </div>
+        ) : null}
+        {syncError ? (
+          <Alert tone="error" title="Sync Notice" className="mt-3">
+            {syncError}{' '}
+            <button type="button" className="underline font-semibold" onClick={() => void loadHubData()}>
+              Retry sync
+            </button>
+          </Alert>
+        ) : null}
       </Card>
 
       <Card>

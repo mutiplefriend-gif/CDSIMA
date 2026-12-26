@@ -7,6 +7,8 @@ import {
   EXISTING_GK_DEFENCE_LINKS,
   TRI_SERVICE_RANKS,
   buildMonthlyMagazineSummary,
+  createCurrentAffairsEntrySchema,
+  createDefenceAttemptSchema,
   getDefenceInventoryStats,
   type RichCurrentAffairsEntry,
 } from './defenceAndCaSchemas.js';
@@ -78,5 +80,113 @@ describe('Phase 10 Shared Defence & Current Affairs Schemas', () => {
     const empty = buildMonthlyMagazineSummary('2026-08', sample);
     expect(empty.isComplete).toBe(false);
     expect(empty.entryCount).toBe(0);
+  });
+
+  it('validates Current Affairs entries and prevents publishing unverified entries', () => {
+    expect(
+      createCurrentAffairsEntrySchema.safeParse({
+        title: 'Official MoD Press Release',
+        eventDate: '2026-05-10',
+        publicationDate: '2026-05-10',
+        category: 'Defence News',
+        summary: 'Summary of official press release from PIB.',
+        examRelevance: 'Relevant for CDS Defence Awareness.',
+        keyFacts: ['Official source checked'],
+        sourceName: 'PIB',
+        sourceUrl: 'https://pib.gov.in/',
+        verificationStatus: 'needs_review',
+        isPublished: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createCurrentAffairsEntrySchema.safeParse({
+        title: 'Official MoD Press Release',
+        eventDate: '2026-05-10',
+        publicationDate: '2026-05-10',
+        category: 'Defence News',
+        summary: 'Summary of official press release from PIB.',
+        examRelevance: 'Relevant for CDS Defence Awareness.',
+        keyFacts: ['Official source checked'],
+        sourceName: 'PIB',
+        sourceUrl: 'javascript:alert(1)',
+        verificationStatus: 'verified',
+        isPublished: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createCurrentAffairsEntrySchema.safeParse({
+        title: 'Official MoD Press Release',
+        eventDate: '2026-05-10',
+        publicationDate: '2026-05-10',
+        category: 'Defence News',
+        summary: 'Summary of official press release from PIB.',
+        examRelevance: 'Relevant for CDS Defence Awareness.',
+        keyFacts: ['Official source checked'],
+        sourceName: 'PIB',
+        sourceUrl: 'https://pib.gov.in/',
+        verificationStatus: 'verified',
+        isPublished: true,
+      }).success,
+    ).toBe(true);
+  });
+
+  it('rejects inconsistent defence attempt counts and rawScore exceeding maxScore', () => {
+    expect(
+      createDefenceAttemptSchema.safeParse({
+        chapterSlug: 'indian-army-deep-dive',
+        totalQuestions: 5,
+        attemptedCount: 4,
+        correctCount: 2,
+        incorrectCount: 1, // 2+1 !== 4
+        unattemptedCount: 1,
+        rawScore: 1,
+        maxScore: 4,
+        accuracyPct: 50,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createDefenceAttemptSchema.safeParse({
+        chapterSlug: 'indian-army-deep-dive',
+        totalQuestions: 5,
+        attemptedCount: 3,
+        correctCount: 2,
+        incorrectCount: 1,
+        unattemptedCount: 1, // 3+1 !== 5
+        rawScore: 1,
+        maxScore: 4,
+        accuracyPct: 66.67,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createDefenceAttemptSchema.safeParse({
+        chapterSlug: 'indian-army-deep-dive',
+        totalQuestions: 5,
+        attemptedCount: 5,
+        correctCount: 5,
+        incorrectCount: 0,
+        unattemptedCount: 0,
+        rawScore: 10, // > maxScore
+        maxScore: 5,
+        accuracyPct: 100,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createDefenceAttemptSchema.safeParse({
+        chapterSlug: 'indian-army-deep-dive',
+        totalQuestions: 5,
+        attemptedCount: 5,
+        correctCount: 4,
+        incorrectCount: 1,
+        unattemptedCount: 0,
+        rawScore: 3.5,
+        maxScore: 5,
+        accuracyPct: 80,
+      }).success,
+    ).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CURRENT_AFFAIRS_CATEGORIES,
@@ -11,6 +11,15 @@ import {
   type RichCurrentAffairsEntry,
 } from '@cdsima/shared';
 import { Bookmark, ExternalLink, Plus, Trash2 } from 'lucide-react';
+import { useAuth } from '../auth/AuthContext.js';
+import {
+  createCaPersonalEntry,
+  deleteCaPersonalEntry,
+  fetchCaPersonalOverview,
+  migrateCaPersonalData,
+  saveCaQuizStats,
+  upsertCaUserState,
+} from './caPersonalApi.js';
 import {
   CA_ACADEMY_LAST_VERIFIED,
   CA_ACTUAL_COVERAGE_PERIOD,
@@ -90,37 +99,289 @@ function getRolling12Months(refIso: string): string[] {
   return list;
 }
 
+function scopedKey(base: string, userId?: string): string {
+  return userId ? `${base}_${userId}` : `${base}_guest`;
+}
+
 export interface CurrentAffairsAcademyProps {
   initialSection?: string;
 }
 
 export function CurrentAffairsAcademy({ initialSection }: CurrentAffairsAcademyProps) {
+  const { user } = useAuth();
+  const userId = user?.id;
   const validInitial = CA_NAV_SECTIONS.some((s) => s.id === initialSection)
     ? (initialSection as CaNavSectionId)
     : 'dashboard';
 
   const [section, setSection] = useState<CaNavSectionId>(validInitial);
-  const [manualEntries, setManualEntries] = useState<RichCurrentAffairsEntry[]>(() =>
-    loadJson(CA_MANUAL_KEY, []),
-  );
-  const [bookmarks, setBookmarks] = useState<Record<string, boolean>>(() =>
-    loadJson(CA_BM_KEY, {}),
-  );
-  const [revisions, setRevisions] = useState<Record<string, RevStatus>>(() =>
-    loadJson(CA_REV_KEY, {}),
-  );
-  const [notes, setNotes] = useState<Record<string, string>>(() =>
-    loadJson(CA_NOTES_KEY, {}),
-  );
-  const [quizStats, setQuizStats] = useState<CaQuizStats>(() =>
-    loadJson(CA_QUIZ_STATS_KEY, { attempts: 0, lastAccuracyPct: 0, weakCategories: [] }),
-  );
+  const [manualEntries, setManualEntries] = useState<RichCurrentAffairsEntry[]>([]);
+  const [bookmarks, setBookmarks] = useState<Record<string, boolean>>({});
+  const [revisions, setRevisions] = useState<Record<string, RevStatus>>({});
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [savedNoteId, setSavedNoteId] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [personalSyncStatus, setPersonalSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [quizStats, setQuizStats] = useState<CaQuizStats>({
+    attempts: 0,
+    lastAccuracyPct: 0,
+    weakCategories: [],
+  });
+
+  const loadPersonalState = useCallback(async () => {
+    if (!userId) {
+      setManualEntries(loadJson(scopedKey(CA_MANUAL_KEY, undefined), []));
+      setBookmarks(loadJson(scopedKey(CA_BM_KEY, undefined), {}));
+      setRevisions(loadJson(scopedKey(CA_REV_KEY, undefined), {}));
+      setNotes(loadJson(scopedKey(CA_NOTES_KEY, undefined), {}));
+      setQuizStats(loadJson(scopedKey(CA_QUIZ_STATS_KEY, undefined), { attempts: 0, lastAccuracyPct: 0, weakCategories: [] }));
+      setPersonalSyncStatus('idle');
+      setSavedNoteId(null);
+      setSyncError(null);
+      return;
+    }
+
+    setPersonalSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      // Safe non-overwriting guest-to-account migration (only clears guest keys AFTER server succeeds)
+      const gManual = loadJson<RichCurrentAffairsEntry[]>(scopedKey(CA_MANUAL_KEY, undefined), []);
+      const gBm = loadJson<Record<string, boolean>>(scopedKey(CA_BM_KEY, undefined), {});
+      const gRev = loadJson<Record<string, RevStatus>>(scopedKey(CA_REV_KEY, undefined), {});
+      const gNotes = loadJson<Record<string, string>>(scopedKey(CA_NOTES_KEY, undefined), {});
+      const gStats = loadJson<CaQuizStats>(scopedKey(CA_QUIZ_STATS_KEY, undefined), {
+        attempts: 0,
+        lastAccuracyPct: 0,
+        weakCategories: [],
+      });
+
+      const stateKeys = new Set([...Object.keys(gBm), ...Object.keys(gRev), ...Object.keys(gNotes)]);
+      const statesPayload = [...stateKeys]
+        .filter((k) => Boolean(gBm[k]) || (gRev[k] && gRev[k] !== 'new') || Boolean(gNotes[k]?.trim()))
+        .map((entryKey) => ({
+          entryKey,
+          isBookmarked: Boolean(gBm[entryKey]),
+          revisionStatus: gRev[entryKey] ?? 'new',
+          noteText: gNotes[entryKey]?.trim() ? gNotes[entryKey] : null,
+          scope: 'academy' as const,
+        }));
+
+      const entriesPayload = gManual
+        .filter((e) => e.title && e.eventDate && /^https:\/\/.+/i.test(e.sourceUrl))
+        .map((e) => ({
+          clientId: e.id,
+          title: e.title,
+          category: e.category,
+          eventDate: e.eventDate,
+          locationOrInstitution: e.locationOrInstitution || 'India',
+          sourceName: e.sourceName,
+          sourceInstitution: e.sourceInstitution || e.sourceName,
+          sourceUrl: e.sourceUrl,
+          verificationStatus: e.verificationStatus,
+          detailedExplanation: e.detailedExplanation,
+          background: e.background || '',
+          cdsImportanceReason: e.cdsImportanceReason || '',
+          scope: 'academy' as const,
+        }));
+
+      if (statesPayload.length > 0 || entriesPayload.length > 0 || gStats.attempts > 0) {
+        await migrateCaPersonalData({
+          states: statesPayload,
+          personalEntries: entriesPayload,
+          quizStats: gStats.attempts > 0 ? gStats : undefined,
+        });
+        try {
+          window.localStorage.removeItem(scopedKey(CA_MANUAL_KEY, undefined));
+          window.localStorage.removeItem(scopedKey(CA_BM_KEY, undefined));
+          window.localStorage.removeItem(scopedKey(CA_REV_KEY, undefined));
+          window.localStorage.removeItem(scopedKey(CA_NOTES_KEY, undefined));
+          window.localStorage.removeItem(scopedKey(CA_QUIZ_STATS_KEY, undefined));
+        } catch {
+          // Ignore storage cleanup error
+        }
+      }
+
+      const overview = await fetchCaPersonalOverview();
+      const nextBm: Record<string, boolean> = {};
+      const nextRev: Record<string, RevStatus> = {};
+      const nextNotes: Record<string, string> = {};
+      for (const s of overview.states) {
+        if (s.isBookmarked) nextBm[s.entryKey] = true;
+        if (s.revisionStatus) nextRev[s.entryKey] = s.revisionStatus;
+        if (s.noteText) nextNotes[s.entryKey] = s.noteText;
+      }
+      const mappedManual: RichCurrentAffairsEntry[] = overview.personalEntries
+        .filter((e) => e.scope === 'academy')
+        .map((e) => ({
+          id: e.id,
+          title: e.title,
+          eventDate: e.eventDate,
+          publicationDate: e.eventDate,
+          accessDate: CA_ACADEMY_LAST_VERIFIED,
+          monthKey: e.monthKey,
+          category: e.category,
+          locationOrInstitution: e.locationOrInstitution,
+          detailedExplanation: e.detailedExplanation,
+          background: e.background || 'Manually recorded verified update.',
+          whyItMatters: e.cdsImportanceReason || 'Tracked for CDS Current Affairs revision.',
+          cdsRelevance: 'medium',
+          cdsImportanceReason: e.cdsImportanceReason || 'User-tagged for CDS relevance.',
+          difficulty: 'intermediate',
+          keyFacts: [e.detailedExplanation],
+          relatedGkSlugs: [],
+          relatedDefenceSlugs: e.category === 'Defence News' ? ['armed-forces-constitutional-overview'] : [],
+          organizationsOrPersonalities: [e.sourceInstitution || e.sourceName],
+          sourceName: e.sourceName,
+          sourceInstitution: e.sourceInstitution || e.sourceName,
+          sourceUrl: e.sourceUrl,
+          verificationStatus: e.verificationStatus,
+          origin: 'user_verified_manual',
+          mcqs: [],
+        }));
+
+      setBookmarks((prev) => ({ ...prev, ...nextBm }));
+      setRevisions(nextRev);
+      setNotes((prev) => ({ ...prev, ...nextNotes }));
+      setManualEntries(mappedManual);
+      setQuizStats({
+        attempts: overview.quizStats.attempts,
+        lastAccuracyPct: overview.quizStats.lastAccuracyPct,
+        weakCategories: overview.quizStats.weakCategories,
+      });
+      setPersonalSyncStatus('synced');
+    } catch (err) {
+      setPersonalSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Unable to sync personal Current Affairs data.');
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    void loadPersonalState();
+  }, [loadPersonalState]);
 
   const [search, setSearch] = useState('');
-  const [selectedMonth, setSelectedMonth] = useState<string>('2026-05');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedDay, setSelectedDay] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [onlyBookmarked, setOnlyBookmarked] = useState(false);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalLive, setTotalLive] = useState(0);
+  const PAGE_LIMIT = 10;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  // Live DB entries merged cleanly without duplicates alongside verified institutional seeds
+  const [liveEntries, setLiveEntries] = useState<RichCurrentAffairsEntry[]>([]);
+  const [liveStatus, setLiveStatus] = useState<'loading' | 'connected' | 'offline'>('loading');
+  const [liveError, setLiveError] = useState<string | null>(null);
+
+  const refreshLiveCa = useCallback(async (signal?: AbortSignal) => {
+    setLiveStatus('loading');
+    setLiveError(null);
+    try {
+      const params = new URLSearchParams();
+      params.set('page', String(page));
+      params.set('limit', String(PAGE_LIMIT));
+      if (debouncedSearch) params.set('q', debouncedSearch);
+      if (categoryFilter !== 'all') params.set('category', categoryFilter);
+      if (selectedMonth !== 'all' && section === 'monthly') params.set('monthKey', selectedMonth);
+      if (selectedDay && section === 'daily') params.set('date', selectedDay);
+
+      const res = await fetch(`/api/current-affairs?${params.toString()}`, {
+        credentials: 'include',
+        signal,
+      });
+      if (!res.ok) {
+        setLiveStatus('offline');
+        if (res.status === 429) {
+          setLiveError('Rate limit reached. Please wait a moment and click Retry.');
+        } else {
+          setLiveError('Unable to load live Current Affairs from the server.');
+        }
+        return;
+      }
+      const data = (await res.json()) as {
+        total?: number;
+        totalPages?: number;
+        items?: Array<{
+          id: string;
+          title: string;
+          eventDate: string;
+          publicationDate: string;
+          monthKey: string;
+          category: CurrentAffairsCategory;
+          summary: string;
+          examRelevance: string;
+          keyFacts: string[];
+          sourceName: string;
+          sourceUrl: string;
+          verificationStatus: CaVerificationStatus;
+          isBookmarked?: boolean;
+          userNote?: string | null;
+        }>;
+      };
+      const items = data.items ?? [];
+      setTotalLive(data.total ?? items.length);
+      setTotalPages(Math.max(1, data.totalPages ?? 1));
+      const mapped: RichCurrentAffairsEntry[] = items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        eventDate: item.eventDate,
+        publicationDate: item.publicationDate,
+        accessDate: CA_ACADEMY_LAST_VERIFIED,
+        monthKey: item.monthKey,
+        category: item.category,
+        locationOrInstitution: item.sourceName,
+        detailedExplanation: item.summary,
+        background: item.summary,
+        whyItMatters: item.examRelevance,
+        cdsRelevance: 'high',
+        cdsImportanceReason: item.examRelevance,
+        difficulty: 'intermediate',
+        keyFacts: item.keyFacts ?? [],
+        relatedGkSlugs: [],
+        relatedDefenceSlugs: item.category === 'Defence News' ? ['armed-forces-constitutional-overview'] : [],
+        organizationsOrPersonalities: [item.sourceName],
+        sourceName: item.sourceName,
+        sourceInstitution: item.sourceName,
+        sourceUrl: item.sourceUrl,
+        verificationStatus: item.verificationStatus,
+        origin: 'official_verified_seed',
+        mcqs: [],
+      }));
+      setLiveEntries(mapped);
+      setLiveStatus('connected');
+
+      // Authoritative server bookmarks & notes for the currently signed-in user
+      if (userId) {
+        const serverBms: Record<string, boolean> = {};
+        const serverNotes: Record<string, string> = {};
+        for (const item of items) {
+          serverBms[item.id] = Boolean(item.isBookmarked);
+          serverNotes[item.id] = item.userNote ?? '';
+        }
+        setBookmarks((prev) => ({ ...prev, ...serverBms }));
+        setNotes((prev) => ({ ...prev, ...serverNotes }));
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setLiveStatus('offline');
+      setLiveError('Network error while loading Current Affairs.');
+    }
+  }, [page, debouncedSearch, categoryFilter, selectedMonth, selectedDay, section, userId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshLiveCa(controller.signal);
+    return () => controller.abort();
+  }, [refreshLiveCa]);
 
   // Quiz state
   const [quizAnswers, setQuizAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D' | null>>({});
@@ -140,13 +401,18 @@ export function CurrentAffairsAcademy({ initialSection }: CurrentAffairsAcademyP
   const [cdsImportanceReason, setCdsImportanceReason] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
-  const allEntries = useMemo(
-    () =>
-      [...manualEntries, ...RICH_VERIFIED_CA_SEED].sort((a, b) =>
-        b.eventDate.localeCompare(a.eventDate),
-      ),
-    [manualEntries],
-  );
+  const allEntries = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: RichCurrentAffairsEntry[] = [];
+    for (const e of [...liveEntries, ...manualEntries, ...RICH_VERIFIED_CA_SEED]) {
+      const key = `${e.eventDate}:${e.title.trim().toLowerCase()}`;
+      if (seen.has(key) || seen.has(e.id)) continue;
+      seen.add(key);
+      seen.add(e.id);
+      combined.push(e);
+    }
+    return combined.sort((a, b) => b.eventDate.localeCompare(a.eventDate));
+  }, [liveEntries, manualEntries]);
 
   const rollingMonths = useMemo(() => getRolling12Months(CA_ACADEMY_LAST_VERIFIED), []);
   const allMonths = useMemo(
@@ -193,27 +459,80 @@ export function CurrentAffairsAcademy({ initialSection }: CurrentAffairsAcademyP
   const allMcqs = useMemo(() => allEntries.flatMap((e) => e.mcqs), [allEntries]);
 
   function toggleBookmark(id: string) {
+    const nextVal = !bookmarks[id];
+    setSyncError(null);
     setBookmarks((prev) => {
-      const next = { ...prev, [id]: !prev[id] };
-      saveJson(CA_BM_KEY, next);
+      const next = { ...prev, [id]: nextVal };
+      if (!userId) saveJson(scopedKey(CA_BM_KEY, undefined), next);
       return next;
     });
+    if (userId) {
+      void upsertCaUserState(id, { isBookmarked: nextVal, scope: 'academy' }).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to sync bookmark with server.');
+      });
+      if (liveStatus === 'connected' && liveEntries.some((e) => e.id === id)) {
+        void fetch(`/api/current-affairs/${encodeURIComponent(id)}/bookmark`, {
+          method: nextVal ? 'POST' : 'DELETE',
+          credentials: 'include',
+        }).catch(() => {
+          // Best-effort mirror to legacy bookmark collection
+        });
+      }
+    }
   }
 
   function updateRevision(id: string, st: RevStatus) {
+    setSyncError(null);
     setRevisions((prev) => {
       const next = { ...prev, [id]: st };
-      saveJson(CA_REV_KEY, next);
+      if (!userId) saveJson(scopedKey(CA_REV_KEY, undefined), next);
+      return next;
+    });
+    if (userId) {
+      void upsertCaUserState(id, { revisionStatus: st, scope: 'academy' }).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to sync revision status.');
+      });
+    }
+  }
+
+  function setNoteDraft(id: string, text: string) {
+    setSavedNoteId((prev) => (prev === id ? null : prev));
+    setNotes((prev) => {
+      const next = { ...prev, [id]: text };
+      if (!userId) saveJson(scopedKey(CA_NOTES_KEY, undefined), next);
       return next;
     });
   }
 
-  function saveNote(id: string, text: string) {
+  function persistNote(id: string, text: string) {
+    setSyncError(null);
     setNotes((prev) => {
       const next = { ...prev, [id]: text };
-      saveJson(CA_NOTES_KEY, next);
+      if (!userId) saveJson(scopedKey(CA_NOTES_KEY, undefined), next);
       return next;
     });
+    if (userId) {
+      void upsertCaUserState(id, {
+        noteText: text.trim() ? text.trim() : null,
+        scope: 'academy',
+      })
+        .then(() => setSavedNoteId(id))
+        .catch((err) => {
+          setSyncError(err instanceof Error ? err.message : 'Failed to save note to server.');
+        });
+      if (liveStatus === 'connected' && liveEntries.some((e) => e.id === id)) {
+        void fetch(`/api/current-affairs/${encodeURIComponent(id)}/note`, {
+          method: text.trim() ? 'PUT' : 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: text.trim() ? JSON.stringify({ noteText: text.trim() }) : undefined,
+        }).catch(() => {
+          // Best-effort mirror to legacy note collection
+        });
+      }
+    } else {
+      setSavedNoteId(id);
+    }
   }
 
   function handleAddManual(e: FormEvent) {
@@ -257,7 +576,34 @@ export function CurrentAffairsAcademy({ initialSection }: CurrentAffairsAcademyP
 
     const next = [newEntry, ...manualEntries];
     setManualEntries(next);
-    saveJson(CA_MANUAL_KEY, next);
+    if (userId) {
+      setSyncError(null);
+      void createCaPersonalEntry({
+        clientId: newEntry.id,
+        title: newEntry.title,
+        category: newEntry.category,
+        eventDate: newEntry.eventDate,
+        locationOrInstitution: newEntry.locationOrInstitution,
+        sourceName: newEntry.sourceName,
+        sourceInstitution: newEntry.sourceInstitution,
+        sourceUrl: newEntry.sourceUrl,
+        verificationStatus: newEntry.verificationStatus,
+        detailedExplanation: newEntry.detailedExplanation,
+        background: newEntry.background,
+        cdsImportanceReason: newEntry.cdsImportanceReason,
+        scope: 'academy',
+      })
+        .then((res) => {
+          setManualEntries((prev) =>
+            prev.map((item) => (item.id === newEntry.id ? { ...item, id: res.entry.id } : item)),
+          );
+        })
+        .catch((err) => {
+          setSyncError(err instanceof Error ? err.message : 'Failed to save manual entry to server.');
+        });
+    } else {
+      saveJson(scopedKey(CA_MANUAL_KEY, undefined), next);
+    }
     setTitle('');
     setEventDate('');
     setLocationOrInstitution('');
@@ -272,7 +618,14 @@ export function CurrentAffairsAcademy({ initialSection }: CurrentAffairsAcademyP
   function deleteManual(id: string) {
     const next = manualEntries.filter((e) => e.id !== id);
     setManualEntries(next);
-    saveJson(CA_MANUAL_KEY, next);
+    if (userId) {
+      setSyncError(null);
+      void deleteCaPersonalEntry(id).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to delete manual entry from server.');
+      });
+    } else {
+      saveJson(scopedKey(CA_MANUAL_KEY, undefined), next);
+    }
   }
 
   function evaluateQuiz() {
@@ -309,7 +662,13 @@ export function CurrentAffairsAcademy({ initialSection }: CurrentAffairsAcademyP
       weakCategories,
     };
     setQuizStats(nextStats);
-    saveJson(CA_QUIZ_STATS_KEY, nextStats);
+    if (userId) {
+      void saveCaQuizStats(nextStats).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to save quiz stats.');
+      });
+    } else {
+      saveJson(scopedKey(CA_QUIZ_STATS_KEY, undefined), nextStats);
+    }
   }
 
   const revisedCount = allEntries.filter((e) => revisions[e.id] === 'revised' || revisions[e.id] === 'mastered').length;
@@ -332,16 +691,35 @@ export function CurrentAffairsAcademy({ initialSection }: CurrentAffairsAcademyP
           cross-links, linked MCQs, monthly magazine revision, and local notes.
         </p>
 
-        <Alert tone="warning" title="Actual Coverage & Static-Database Notice (No Live Feed)" className="mt-4">
+        <Alert tone="warning" title="Actual Coverage & Source Integrity Notice" className="mt-4">
           Coverage period: <strong>{CA_ACTUAL_COVERAGE_PERIOD}</strong>. No live news API is
           connected, and this academy does <strong>not</strong> claim to contain all news from the
           past 12 months. Every entry uses verified institutional sources (UPSC, PIB, RBI, ISRO,
-          DRDO, MoD, UN) with zero fabricated headlines, rankings, or appointments. Saved entries,
-          bookmarks, and notes persist in browser <code>localStorage</code> (PG sync pending{' '}
-          browser storage).
+          DRDO, MoD, UN) with zero fabricated headlines, rankings, or appointments.
+          {userId
+            ? ' Bookmarks and personal notes on live database entries sync to your account.'
+            : ' Sign in to sync bookmarks and notes across sessions and devices.'}
         </Alert>
+        {liveError ? (
+          <Alert tone="error" title="Live Database Unavailable" className="mt-3">
+            {liveError}{' '}
+            <button type="button" className="underline font-semibold" onClick={() => void refreshLiveCa()}>
+              Retry
+            </button>
+          </Alert>
+        ) : null}
+        {syncError ? (
+          <Alert tone="error" title="Sync Error" className="mt-3">
+            {syncError}{' '}
+            <button type="button" className="underline font-semibold" onClick={() => void loadPersonalState()}>
+              Retry sync
+            </button>
+          </Alert>
+        ) : null}
 
         <div className="mt-4 flex flex-wrap gap-2 text-xs">
+          {personalSyncStatus === 'synced' ? <Badge tone="olive">Account Synced</Badge> : null}
+          {personalSyncStatus === 'syncing' ? <Badge tone="neutral">Syncing…</Badge> : null}
           <Badge tone="neutral">Revised: {revisedCount}/{allEntries.length}</Badge>
           <Badge tone="neutral">Bookmarked: {bookmarkedCount}</Badge>
           <Badge tone="neutral">Quiz Attempts: {quizStats.attempts}</Badge>
@@ -516,14 +894,14 @@ export function CurrentAffairsAcademy({ initialSection }: CurrentAffairsAcademyP
                 aria-label="Search current affairs entries"
                 type="search"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                 placeholder="Search headline, source, institution..."
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
               <select
                 aria-label="Filter CA category"
                 value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
+                onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
                 <option value="all">All 17 Categories</option>
@@ -537,7 +915,7 @@ export function CurrentAffairsAcademy({ initialSection }: CurrentAffairsAcademyP
                 <select
                   aria-label="Filter CA month"
                   value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  onChange={(e) => { setSelectedMonth(e.target.value); setPage(1); }}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
                   <option value="all">All Months</option>
@@ -682,19 +1060,57 @@ export function CurrentAffairsAcademy({ initialSection }: CurrentAffairsAcademyP
                       </select>
                     </div>
 
-                    <div className="mt-2">
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
                       <input
                         aria-label={`Personal note for ${entry.title}`}
                         value={notes[entry.id] ?? ''}
-                        onChange={(e) => saveNote(entry.id, e.target.value)}
-                        placeholder="Add personal revision note (auto-saved locally)..."
-                        className="w-full rounded border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
+                        onChange={(e) => setNoteDraft(entry.id, e.target.value)}
+                        placeholder="Add personal revision note..."
+                        className="flex-1 min-w-[200px] rounded border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
                       />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => persistNote(entry.id, notes[entry.id] ?? '')}
+                      >
+                        Save Note
+                      </Button>
+                      {savedNoteId === entry.id ? (
+                        <span className="text-xs text-olive-800">Saved</span>
+                      ) : null}
                     </div>
                   </Card>
                 );
               })
             )}
+            {totalPages > 1 ? (
+              <div className="flex items-center justify-between pt-2 text-xs text-slate-600">
+                <span>
+                  Page {page} of {totalPages} ({totalLive} live DB record(s))
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={page <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={page >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </div>
         </>
       )}

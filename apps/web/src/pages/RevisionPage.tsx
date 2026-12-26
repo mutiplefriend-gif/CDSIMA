@@ -28,7 +28,11 @@ export function RevisionPage() {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    if (!user) return;
+    if (!user) {
+      setItems([]);
+      setErrorMsg(null);
+      return;
+    }
     setErrorMsg(null);
     try {
       setItems(await fetchRevisionItems());
@@ -96,7 +100,6 @@ export function RevisionPage() {
     <div className="space-y-5">
       <Card padding="lg" className="border-t-4 border-t-olive-700">
         <div className="flex flex-wrap items-center gap-2 mb-2">
-          <Badge tone="olive">Phase 17</Badge>
           <Badge tone="navy">Revision Centre</Badge>
           <RotateCcw className="h-4 w-4 text-olive-700" aria-hidden="true" />
         </div>
@@ -106,7 +109,14 @@ export function RevisionPage() {
             Please <Link to="/auth/login" className="font-semibold underline">sign in</Link> to manage your revision list.
           </Alert>
         ) : null}
-        {errorMsg ? <Alert tone="error" className="mt-3">{errorMsg}</Alert> : null}
+        {errorMsg ? (
+          <Alert tone="error" className="mt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{errorMsg}</span>
+              <Button variant="outline" size="sm" onClick={() => void load()}>Retry</Button>
+            </div>
+          </Alert>
+        ) : null}
       </Card>
 
       {user ? (

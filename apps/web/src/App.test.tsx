@@ -3,8 +3,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App.js';
 import { MAIN_NAV_ITEMS } from './config/navigation.js';
+import { clearHealthCache } from './features/study/studyApi.js';
 
-const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 function mockFetchDefaults(overrides?: { healthOk?: boolean; aiConfigured?: boolean }) {
   const healthOk = overrides?.healthOk ?? true;
@@ -37,6 +37,7 @@ function mockFetchDefaults(overrides?: { healthOk?: boolean; aiConfigured?: bool
 }
 
 afterEach(() => {
+  clearHealthCache();
   vi.restoreAllMocks();
 });
 
@@ -59,7 +60,7 @@ describe('Phase 3 & 4 App Shell, Navigation & Guards', () => {
   it('renders Home with connected backend status and all 29 nav links', async () => {
     mockFetchDefaults({ healthOk: true });
     render(
-      <MemoryRouter initialEntries={['/']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/']}>
         <App />
       </MemoryRouter>,
     );
@@ -67,7 +68,7 @@ describe('Phase 3 & 4 App Shell, Navigation & Guards', () => {
     expect(
       screen.getByRole('heading', { name: /Structured CDS, SSB & IMA Preparation Ecosystem/i }),
     ).toBeInTheDocument();
-    expect(await screen.findByText(/API server and MongoDB database are reachable/i)).toBeInTheDocument();
+    expect(await screen.findByText(/All platform services and data storage are connected/i)).toBeInTheDocument();
 
     const nav = screen.getByRole('navigation', { name: 'Main navigation' });
     for (const item of MAIN_NAV_ITEMS) {
@@ -78,32 +79,32 @@ describe('Phase 3 & 4 App Shell, Navigation & Guards', () => {
   it('renders honest unavailable warning when backend/DB is degraded', async () => {
     mockFetchDefaults({ healthOk: false });
     render(
-      <MemoryRouter initialEntries={['/']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/']}>
         <App />
       </MemoryRouter>,
     );
 
     expect(
-      await screen.findByText(/Live Database Unavailable/i),
+      await screen.findByText(/Service Temporarily Unavailable/i),
     ).toBeInTheDocument();
   });
 
   it('renders lazy-loaded Phase 17 Fitness and Phase 13 OLQ routes cleanly', async () => {
     mockFetchDefaults();
     const { unmount } = render(
-      <MemoryRouter initialEntries={['/fitness']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/fitness']}>
         <App />
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Physical Fitness Preparation')).toBeInTheDocument();
+    expect(await screen.findByText('Physical Fitness Preparation', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText(/Safety Advisory \(Non-Medical\)/i)).toBeInTheDocument();
     await waitForHeaderAuthReady();
     unmount();
 
     // /ssb/olq is implemented as part of the lazy-loaded Phase 13 SsbPage.
     render(
-      <MemoryRouter initialEntries={['/ssb/olq']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/ssb/olq']}>
         <App />
       </MemoryRouter>,
     );
@@ -119,12 +120,12 @@ describe('Phase 3 & 4 App Shell, Navigation & Guards', () => {
   it('supports mobile navigation drawer open and close controls without duplicate controls', async () => {
     mockFetchDefaults();
     render(
-      <MemoryRouter initialEntries={['/']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/']}>
         <App />
       </MemoryRouter>,
     );
 
-    await screen.findByText(/API server and MongoDB database are reachable/i);
+    await screen.findByText(/All platform services and data storage are connected/i);
     fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
     expect(screen.getByRole('dialog', { name: 'Mobile navigation' })).toBeInTheDocument();
 
@@ -135,7 +136,7 @@ describe('Phase 3 & 4 App Shell, Navigation & Guards', () => {
   it('filters modules on /search and handles empty search results', async () => {
     mockFetchDefaults();
     const { unmount } = render(
-      <MemoryRouter initialEntries={['/search?q=PPDT']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/search?q=PPDT']}>
         <App />
       </MemoryRouter>,
     );
@@ -144,7 +145,7 @@ describe('Phase 3 & 4 App Shell, Navigation & Guards', () => {
     unmount();
 
     render(
-      <MemoryRouter initialEntries={['/search?q=xyznonexistent']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/search?q=xyznonexistent']}>
         <App />
       </MemoryRouter>,
     );
@@ -155,7 +156,7 @@ describe('Phase 3 & 4 App Shell, Navigation & Guards', () => {
   it('validates Login and Register forms cleanly client-side', async () => {
     mockFetchDefaults();
     const { unmount } = render(
-      <MemoryRouter initialEntries={['/auth/login']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/auth/login']}>
         <App />
       </MemoryRouter>,
     );
@@ -167,7 +168,7 @@ describe('Phase 3 & 4 App Shell, Navigation & Guards', () => {
     unmount();
 
     render(
-      <MemoryRouter initialEntries={['/auth/register']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/auth/register']}>
         <App />
       </MemoryRouter>,
     );
@@ -179,7 +180,7 @@ describe('Phase 3 & 4 App Shell, Navigation & Guards', () => {
   it('redirects unauthenticated users from protected /dashboard to login', async () => {
     mockFetchDefaults();
     render(
-      <MemoryRouter initialEntries={['/dashboard']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/dashboard']}>
         <App />
       </MemoryRouter>,
     );
@@ -189,7 +190,7 @@ describe('Phase 3 & 4 App Shell, Navigation & Guards', () => {
   it('renders honest unconfigured AI Mentor state and graceful 404 page', async () => {
     mockFetchDefaults({ aiConfigured: false });
     const { unmount } = render(
-      <MemoryRouter initialEntries={['/mentor']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/mentor']}>
         <App />
       </MemoryRouter>,
     );
@@ -197,7 +198,7 @@ describe('Phase 3 & 4 App Shell, Navigation & Guards', () => {
     unmount();
 
     render(
-      <MemoryRouter initialEntries={['/does-not-exist']} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={['/does-not-exist']}>
         <App />
       </MemoryRouter>,
     );

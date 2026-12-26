@@ -7,6 +7,8 @@ export * from './math/mathSyllabus.js';
 export * from './english/englishSyllabus.js';
 export * from './gk/gkSyllabus.js';
 export * from './defence/defenceAndCaSchemas.js';
+export * from './study/studySchemas.js';
+export * from './study/caPersonalSchemas.js';
 export * from './questions/questionSchemas.js';
 export * from './mockTests/mockTestSchemas.js';
 export * from './ssb/ssbSchemas.js';

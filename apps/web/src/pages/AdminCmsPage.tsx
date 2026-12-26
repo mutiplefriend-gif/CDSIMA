@@ -3,6 +3,9 @@ import type { AdminAuditEntryDTO, ResourceItemDTO, UserRole } from '@cdsima/shar
 import { Shield, Users, X } from 'lucide-react';
 import { Alert, Badge, Button, Card, CardHeader, Input } from '../components/ui/index.js';
 import { useAuth } from '../features/auth/AuthContext.js';
+import { AdminQuestionBankPanel } from '../features/questions/AdminQuestionBankPanel.js';
+import { AdminCurrentAffairsPanel } from '../features/currentAffairs/AdminCurrentAffairsPanel.js';
+import { AdminMockTestPanel } from '../features/mockTests/AdminMockTestPanel.js';
 import {
   describePlatformError,
   fetchAdminAudit,
@@ -435,6 +438,12 @@ export function AdminCmsPage() {
           </div>
         )}
       </Card>
+
+      <AdminQuestionBankPanel isAdmin={isAdmin} />
+
+      <AdminCurrentAffairsPanel isAdmin={isAdmin} />
+
+      <AdminMockTestPanel isAdmin={isAdmin} />
 
       {pendingRoleChange ? (
         <div

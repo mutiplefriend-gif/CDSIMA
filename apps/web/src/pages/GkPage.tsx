@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   GK_BRANCHES,
@@ -8,6 +8,7 @@ import {
   type GkBranchId,
 } from '@cdsima/shared';
 import { AlertTriangle, Bookmark, BookOpen, CheckCircle2, Clock } from 'lucide-react';
+import { useAuth } from '../features/auth/AuthContext.js';
 import {
   AUTHORED_GK_CHAPTERS,
   findAuthoredGkChapter,
@@ -18,6 +19,11 @@ import {
 import { GkChapterView } from '../features/gk/GkChapterView.js';
 import { GkTestRunner, type GkMarkingMode } from '../features/gk/GkTestRunner.js';
 import { CurrentAffairsHub } from '../features/gk/CurrentAffairsHub.js';
+import {
+  fetchStudyProgress,
+  migrateStudySubject,
+  updateStudyChapter,
+} from '../features/study/studyApi.js';
 import { Alert, Badge, Button, Card, CardHeader } from '../components/ui/index.js';
 
 const GK_REVISED_KEY = 'cdsima_gk_revised_v1';
@@ -43,23 +49,118 @@ function saveJson(key: string, value: unknown) {
   }
 }
 
+function clearGuestGkKeys() {
+  try {
+    window.localStorage.removeItem(GK_REVISED_KEY);
+    window.localStorage.removeItem(GK_BOOKMARKS_KEY);
+    window.localStorage.removeItem(GK_NOTES_KEY);
+    window.localStorage.removeItem(GK_SCORES_KEY);
+    window.localStorage.removeItem(GK_WEAK_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function GkPage() {
   const { section } = useParams<{ section?: string }>();
+  const { user } = useAuth();
+  const userId = user?.id;
+  const isAuthenticated = Boolean(userId);
   const [revisedMap, setRevisedMap] = useState<Record<string, boolean>>(() =>
-    loadJson(GK_REVISED_KEY, {}),
+    isAuthenticated ? {} : loadJson(GK_REVISED_KEY, {}),
   );
   const [bookmarkMap, setBookmarkMap] = useState<Record<string, boolean>>(() =>
-    loadJson(GK_BOOKMARKS_KEY, {}),
+    isAuthenticated ? {} : loadJson(GK_BOOKMARKS_KEY, {}),
   );
   const [notesMap, setNotesMap] = useState<Record<string, string>>(() =>
-    loadJson(GK_NOTES_KEY, {}),
+    isAuthenticated ? {} : loadJson(GK_NOTES_KEY, {}),
   );
   const [scoresMap, setScoresMap] = useState<Record<string, number>>(() =>
-    loadJson(GK_SCORES_KEY, {}),
+    isAuthenticated ? {} : loadJson(GK_SCORES_KEY, {}),
   );
   const [weakBranches, setWeakBranches] = useState<GkBranchId[]>(() =>
-    loadJson(GK_WEAK_KEY, []),
+    isAuthenticated ? [] : loadJson(GK_WEAK_KEY, []),
   );
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const loadServerProgress = useCallback(async () => {
+    if (!isAuthenticated || !userId) {
+      setRevisedMap(loadJson(GK_REVISED_KEY, {}));
+      setBookmarkMap(loadJson(GK_BOOKMARKS_KEY, {}));
+      setNotesMap(loadJson(GK_NOTES_KEY, {}));
+      setScoresMap(loadJson(GK_SCORES_KEY, {}));
+      setWeakBranches(loadJson(GK_WEAK_KEY, []));
+      setSyncStatus('idle');
+      setSyncError(null);
+      return;
+    }
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const gRev = loadJson<Record<string, boolean>>(GK_REVISED_KEY, {});
+      const gBm = loadJson<Record<string, boolean>>(GK_BOOKMARKS_KEY, {});
+      const gNotes = loadJson<Record<string, string>>(GK_NOTES_KEY, {});
+      const gScores = loadJson<Record<string, number>>(GK_SCORES_KEY, {});
+      const gWeak = loadJson<string[]>(GK_WEAK_KEY, []);
+
+      const slugs = new Set([
+        ...Object.keys(gRev),
+        ...Object.keys(gBm),
+        ...Object.keys(gNotes),
+        ...Object.keys(gScores),
+      ]);
+      const chapters = [...slugs]
+        .filter(
+          (slug) =>
+            Boolean(gRev[slug]) ||
+            Boolean(gBm[slug]) ||
+            Boolean(gNotes[slug]?.trim()) ||
+            typeof gScores[slug] === 'number',
+        )
+        .map((chapterSlug) => ({
+          chapterSlug,
+          isRevised: Boolean(gRev[chapterSlug]),
+          isBookmarked: Boolean(gBm[chapterSlug]),
+          noteText: gNotes[chapterSlug]?.trim() ? gNotes[chapterSlug] : null,
+          lastAccuracyPct: typeof gScores[chapterSlug] === 'number' ? gScores[chapterSlug] : null,
+        }));
+
+      if (chapters.length > 0 || gWeak.length > 0) {
+        await migrateStudySubject('gk', {
+          chapters,
+          weakBranches: gWeak,
+          vocabItems: [],
+        });
+        clearGuestGkKeys();
+      }
+
+      const data = await fetchStudyProgress('gk');
+      const nextRev: Record<string, boolean> = {};
+      const nextBm: Record<string, boolean> = {};
+      const nextNotes: Record<string, string> = {};
+      const nextScores: Record<string, number> = {};
+      for (const ch of data.chapters) {
+        if (ch.isRevised) nextRev[ch.chapterSlug] = true;
+        if (ch.isBookmarked) nextBm[ch.chapterSlug] = true;
+        if (ch.noteText) nextNotes[ch.chapterSlug] = ch.noteText;
+        if (ch.lastAccuracyPct !== null) nextScores[ch.chapterSlug] = ch.lastAccuracyPct;
+      }
+      setRevisedMap(nextRev);
+      setBookmarkMap(nextBm);
+      setNotesMap(nextNotes);
+      setScoresMap(nextScores);
+      setWeakBranches(data.weakBranches as GkBranchId[]);
+      setSyncStatus('synced');
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Unable to sync GK progress.');
+    }
+  }, [isAuthenticated, userId]);
+
+  useEffect(() => {
+    void loadServerProgress();
+  }, [loadServerProgress]);
 
   const [activeFilter, setActiveFilter] = useState<GkBranchId | 'all' | 'bookmarked'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -73,40 +174,69 @@ export function GkPage() {
   const dailyQs = useMemo(() => getDailyGkQuestions(todayIso, 10), [todayIso]);
 
   function toggleRevised(slug: string) {
+    const nextVal = !revisedMap[slug];
     setRevisedMap((prev) => {
-      const next = { ...prev, [slug]: !prev[slug] };
-      saveJson(GK_REVISED_KEY, next);
+      const next = { ...prev, [slug]: nextVal };
+      if (!isAuthenticated) saveJson(GK_REVISED_KEY, next);
       return next;
     });
+    if (isAuthenticated) {
+      setSyncError(null);
+      void updateStudyChapter('gk', slug, { isRevised: nextVal }).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to save GK revision status.');
+      });
+    }
   }
 
   function toggleBookmark(slug: string) {
+    const nextVal = !bookmarkMap[slug];
     setBookmarkMap((prev) => {
-      const next = { ...prev, [slug]: !prev[slug] };
-      saveJson(GK_BOOKMARKS_KEY, next);
+      const next = { ...prev, [slug]: nextVal };
+      if (!isAuthenticated) saveJson(GK_BOOKMARKS_KEY, next);
       return next;
     });
+    if (isAuthenticated) {
+      setSyncError(null);
+      void updateStudyChapter('gk', slug, { isBookmarked: nextVal }).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to save GK bookmark.');
+      });
+    }
   }
 
   function saveNote(slug: string, text: string) {
     setNotesMap((prev) => {
       const next = { ...prev, [slug]: text };
-      saveJson(GK_NOTES_KEY, next);
+      if (!isAuthenticated) saveJson(GK_NOTES_KEY, next);
       return next;
     });
+    if (isAuthenticated) {
+      setSyncError(null);
+      void updateStudyChapter('gk', slug, { noteText: text.trim() ? text : null }).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to save GK personal note.');
+      });
+    }
   }
 
   function recordTestScore(key: string, summary: AttemptScoreSummary, weak: GkBranchId[]) {
     setScoresMap((prev) => {
       const next = { ...prev, [key]: summary.accuracyPct };
-      saveJson(GK_SCORES_KEY, next);
+      if (!isAuthenticated) saveJson(GK_SCORES_KEY, next);
       return next;
     });
     if (weak.length > 0) {
       setWeakBranches((prev) => {
         const merged = [...new Set([...prev, ...weak])];
-        saveJson(GK_WEAK_KEY, merged);
+        if (!isAuthenticated) saveJson(GK_WEAK_KEY, merged);
         return merged;
+      });
+    }
+    if (isAuthenticated) {
+      setSyncError(null);
+      void updateStudyChapter('gk', key, {
+        lastAccuracyPct: summary.accuracyPct,
+        weakBranch: weak[0],
+      }).catch((err) => {
+        setSyncError(err instanceof Error ? err.message : 'Failed to save GK test score.');
       });
     }
   }
@@ -329,9 +459,23 @@ export function GkPage() {
           <Badge tone="navy">
             {stats.authoredChapters} / {stats.totalChapters} Chapters Authored
           </Badge>
-          <Badge tone="neutral">Revised: {revisedCount} / {stats.authoredChapters} (local)</Badge>
+          <Badge tone="neutral">Revised: {revisedCount} / {stats.authoredChapters}</Badge>
           <Badge tone="neutral">Bookmarked: {bookmarkedCount}</Badge>
+          {syncStatus === 'synced' ? <Badge tone="olive">Account Synced</Badge> : null}
+          {syncStatus === 'syncing' ? <Badge tone="neutral">Syncing…</Badge> : null}
         </div>
+        {syncError ? (
+          <Alert tone="error" title="Sync Notice" className="mb-3">
+            {syncError}{' '}
+            <button
+              type="button"
+              className="underline font-semibold"
+              onClick={() => void loadServerProgress()}
+            >
+              Retry sync
+            </button>
+          </Alert>
+        ) : null}
         <h1 className="text-2xl sm:text-3xl font-bold text-navy-900">
           CDS General Knowledge Academy
         </h1>

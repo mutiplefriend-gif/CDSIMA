@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFENCE_CHAPTER_INVENTORY } from '@cdsima/shared';
+import { AuthProvider } from '../features/auth/AuthContext.js';
 import {
   AUTHORED_DEFENCE_CHAPTERS,
   getAllDefenceQuestions,
@@ -9,16 +10,17 @@ import {
 } from '../features/defence/chapters/index.js';
 import { DefencePage } from './DefencePage.js';
 
-const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 function renderDefAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]} future={ROUTER_FUTURE}>
-      <Routes>
-        <Route path="/defence" element={<DefencePage />} />
-        <Route path="/defence/:section" element={<DefencePage />} />
-      </Routes>
-    </MemoryRouter>,
+    <AuthProvider>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/defence" element={<DefencePage />} />
+          <Route path="/defence/:section" element={<DefencePage />} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>,
   );
 }
 
@@ -68,9 +70,9 @@ describe('Phase 10 — Standalone Defence Knowledge Academy (10/10 Chapters + 2 
     expect(getAllDefenceQuestions()).toHaveLength(100);
   });
 
-  it('displays reused Phase 9 GK defence links and filters by service tab', () => {
+  it('displays linked GK defence links and filters by service tab', () => {
     renderDefAt('/defence');
-    expect(screen.getByText(/Reused Phase 9 GK Defence Chapters/i)).toBeInTheDocument();
+    expect(screen.getByText(/Linked GK Defence Chapters/i)).toBeInTheDocument();
     expect(screen.getByText(/GK-DF-001/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Coast Guard' }));
@@ -87,7 +89,7 @@ describe('Phase 10 — Standalone Defence Knowledge Academy (10/10 Chapters + 2 
 
     fireEvent.change(screen.getByLabelText('Personal defence chapter notes'), { target: { value: 'DMA headed by CDS' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Note' }));
-    expect(window.localStorage.getItem('cdsima_defence_notes_v1')).toContain('DMA headed by CDS');
+    expect(window.localStorage.getItem('cdsima_defence_notes_v1_guest')).toContain('DMA headed by CDS');
 
     // Q1 correct (A), Q2 wrong (A), Q3 correct (B), Q4 & Q5 blank
     fireEvent.click(within(screen.getByRole('group', { name: /Q1\./i })).getByRole('button', { name: /A\./ }));
